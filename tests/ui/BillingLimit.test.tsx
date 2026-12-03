@@ -20,9 +20,15 @@ const frame = (vm: BillingLimitViewModel) =>
   stripAnsi(render(<BillingLimitInk vm={vm} />).lastFrame() ?? '');
 
 describe('BillingLimitInk', () => {
-  it('renders title and subtitle (status · currency)', () => {
+  it('renders the four-column table without the former section title', () => {
     const out = frame(makeVm());
-    expect(out).toContain('Usage Limit');
+    expect(out).not.toContain('Usage Limit');
+    expect(
+      out
+        .split('\n')[0]
+        .split('│')
+        .map((cell) => cell.trim()),
+    ).toEqual(['Status', 'Limit', 'Alert threshold', 'Currency']);
     expect(out).toContain('Active');
     expect(out).toContain('CNY');
   });
@@ -64,7 +70,7 @@ describe('BillingLimitInk', () => {
     expect(out).toContain('Exceeded');
   });
 
-  it('falls back to empty status string in subtitle when no Status field is present', () => {
+  it('preserves the remaining fields when Status is absent', () => {
     const out = frame(
       makeVm({
         fields: [
@@ -73,8 +79,7 @@ describe('BillingLimitInk', () => {
         ],
       }),
     );
-    // Just check the section title still renders
-    expect(out).toContain('Usage Limit');
+    expect(out).not.toContain('Usage Limit');
     expect(out).toContain('CNY');
   });
 });

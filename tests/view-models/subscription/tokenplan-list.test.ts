@@ -143,9 +143,7 @@ describe('buildTokenPlanListViewModel — subscription copy', () => {
     expect(projected).toEqual(legacy);
     expect(source).toEqual(before);
     expect(JSON.stringify(vm.data)).not.toContain('must-not-project');
-    expect(vm.sections[0]!.subscriptionDetails.join('\n')).toContain(
-      '2027-01-01 08:00:00 (Asia/Shanghai)',
-    );
+    expect(vm.sections[0]!.subscriptionDetails.join('\n')).toContain('2027-01-01 08:00:00');
     expect(vm.sections[0]!.details[0]!.rows).toEqual([
       ['Qwen', 'fixture', '文本生成', 'New、限时2折'],
     ]);
@@ -1017,7 +1015,8 @@ describe('Token Plan catalog display corrections', () => {
         renderTextTokenPlanList(vm);
         const output = log.mock.calls.flat().join('\n');
         expect(output).toContain('Remaining (%):');
-        expect(output).not.toMatch(/Total Credits:|Remaining Credits|\x1b/);
+        expect(output).not.toContain('Remaining Credits');
+        expect(output).not.toContain('\u001b');
       } finally {
         log.mockRestore();
       }
@@ -1229,7 +1228,8 @@ describe('Token Plan catalog display corrections', () => {
       }),
     );
     expect(vm.sections[0]!.subscriptionDetails.join('\n')).not.toContain('Subscription ID');
-    expect(vm.sections[0]!.subscriptionDetails.join('\n')).toMatch(/End At:.*2027.*Asia\/Shanghai/);
+    expect(vm.sections[0]!.subscriptionDetails.join('\n')).toContain('End At: 2027-01-01 08:00:00');
+    expect(vm.sections[0]!.subscriptionDetails.join('\n')).not.toContain('Asia/Shanghai');
     expect(vm.sections[0]!.subscriptionDetails.join('\n')).not.toMatch(
       /Credits|Used \(%\)|Remaining \(%\)/,
     );

@@ -1,9 +1,14 @@
+import { subscriptionOrderSpec } from '../../ui/SubscriptionOrders.js';
+import { commercialOutputLines, commercialWidth } from '../../ui/commercialOutput.js';
 import type {
   SubscriptionStatusViewModel,
   SubscriptionOrdersViewModel,
 } from '../../view-models/subscription/index.js';
-import { formatTextTable } from '../format.js';
+import { formatTextTable, formatResponsiveTextTable } from '../format.js';
 import { formatTokenPlanSeatDetails } from './tokenplan-seat-details.js';
+import { wrapText } from '../../ui/textWrap.js';
+import { commercialNoteLines } from '../../ui/commercialOutput.js';
+import { SHANGHAI_TIME_NOTE } from '../../utils/date.js';
 
 export function renderTextSubscriptionStatus(vm: SubscriptionStatusViewModel): void {
   if (vm.banner) {
@@ -23,13 +28,26 @@ export function renderTextSubscriptionStatus(vm: SubscriptionStatusViewModel): v
     console.log('  Token Plans');
     for (const section of editions) {
       console.log(`    ${section.title}`);
-      for (const field of section.fields)
-        console.log(`      ${field.label.padEnd(18)}${field.value}`);
+      for (const field of section.fields) {
+        const lines = wrapText(
+          `${field.label.padEnd(18)}${field.value}`,
+          (process.stdout.columns || 120) - 6,
+        );
+        console.log(lines.map((line) => `      ${line}`).join('\n'));
+      }
       for (const table of section.detailTables ?? []) {
         console.log(`\n      ${table.title}`);
         console.log(
           table.rows.length
-            ? formatTextTable(table.headers, table.rows, 6)
+            ? formatResponsiveTextTable(
+                table.headers,
+                table.rows,
+                (process.stdout.columns || 120) - 6,
+                0,
+              )
+                .split('\n')
+                .map((line) => `      ${line}`)
+                .join('\n')
             : `      ${table.emptyMessage}`,
         );
       }
@@ -103,25 +121,11 @@ export function renderTextSubscriptionStatus(vm: SubscriptionStatusViewModel): v
     console.log('');
     console.log(`  ${vm.footnote}`);
   }
+  console.log(
+    '\n' + commercialNoteLines([SHANGHAI_TIME_NOTE], process.stdout.columns || 120).join('\n'),
+  );
 }
 
 export function renderTextSubscriptionOrders(vm: SubscriptionOrdersViewModel): void {
-  if (vm.isEmpty) {
-    console.log(`  ${vm.emptyPlaceholder}`);
-    return;
-  }
-
-  const headers = vm.columns.map((c) => c.header);
-  const rows = vm.rows.map((r) => [
-    r.orderId,
-    r.orderTypeLabel,
-    r.orderTime,
-    r.amountDisplay,
-    r.detailError ? `${r.statusLabel} (detail err)` : r.statusLabel,
-  ]);
-  console.log(formatTextTable(headers, rows));
-  console.log(`  ${vm.pagingNote}`);
-  if (vm.diagnostics.length > 0) {
-    console.log(`  ${vm.diagnostics.length} detail call(s) failed`);
-  }
+  console.log(commercialOutputLines(subscriptionOrderSpec(vm), commercialWidth()).join('\n'));
 }

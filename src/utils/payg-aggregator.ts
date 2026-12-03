@@ -3,15 +3,18 @@
 import type { PayAsYouGoModel } from '../types/usage.js';
 import type { ConsumeBreakdownRow } from '../types/billing-extra.js';
 import { site } from '../site.js';
-import { sumCostsExact } from './amount.js';
+import { sumAmountStrings, toDecimalString } from './amount.js';
 
 /** A normalized billing item — what the aggregators actually need. */
 export interface PaygItem {
   billingDate: string; // YYYY-MM-DD
   billingMonth: string; // YYYY-MM (filled even when only date is known)
   modelId: string;
-  usageValue: number; // raw count in the unit's natural scale
+  usageValue: number | null; // raw count in the unit's natural scale
   cost: number;
+  /** Exact source amount retained until all internal rollups finish. */
+  costAmount?: string;
+  serviceId?: string;
   billingUnit: string; // 'tokens' | 'images' | 'seconds' | 'characters' | ...
 }
 
@@ -27,10 +30,10 @@ export function aggregatePaygByModel(items: PaygItem[]): PaygSummaryAggregate {
     string,
     {
       usage: Record<string, number>;
-      costs: number[];
+      costs: string[];
     }
   > = {};
-  const totalCosts: number[] = [];
+  const totalCosts: string[] = [];
 
   for (const it of items) {
     if (!it.modelId) continue; // defensive: upstream guarantees non-empty
@@ -40,22 +43,24 @@ export function aggregatePaygByModel(items: PaygItem[]): PaygSummaryAggregate {
     // a single undifferentiated quantity with no input/output split.
     // Other units key by their unit name.
     const key = it.billingUnit === 'tokens' ? 'tokens' : it.billingUnit;
-    entry.usage[key] = (entry.usage[key] ?? 0) + it.usageValue;
-    entry.costs.push(it.cost);
-    totalCosts.push(it.cost);
+    if (it.usageValue !== null && it.billingUnit !== 'unknown')
+      entry.usage[key] = (entry.usage[key] ?? 0) + it.usageValue;
+    const amount = it.costAmount ?? toDecimalString(it.cost);
+    entry.costs.push(amount);
+    totalCosts.push(amount);
   }
 
   const models: PayAsYouGoModel[] = Object.entries(dict).map(([modelId, e]) => ({
     model_id: modelId,
     usage: roundUsageCounts(e.usage),
-    cost: sumCostsExact(e.costs),
+    cost: Number(sumAmountStrings(e.costs)),
     currency: site.features.currency,
   }));
 
   return {
     models,
     total: {
-      cost: sumCostsExact(totalCosts),
+      cost: Number(sumAmountStrings(totalCosts)),
       currency: site.features.currency,
     },
   };
@@ -77,7 +82,8 @@ export function mergePaygModelData(
     if (!it.modelId) continue;
     const entry = (usageMap[it.modelId] ??= {});
     const key = it.billingUnit === 'tokens' ? 'tokens' : it.billingUnit;
-    entry[key] = (entry[key] ?? 0) + it.usageValue;
+    if (it.usageValue !== null && it.billingUnit !== 'unknown')
+      entry[key] = (entry[key] ?? 0) + it.usageValue;
   }
 
   // Build models from cost analysis rows, supplementing with usage
@@ -136,6 +142,7 @@ export interface PaygDailyRow {
   voices?: number;
   otherUsage?: Record<string, number>;
   cost: number;
+  costAmount?: string;
   currency: string;
   billingUnit: string;
   // Index signature: required for downstream aggregators that accept `[key: string]: unknown`.
@@ -149,7 +156,8 @@ export function aggregatePaygByDate(items: PaygItem[]): PaygDailyRow[] {
     string,
     {
       byUnit: Record<string, number>;
-      costs: number[];
+      costs: string[];
+      hasExactCosts: boolean;
     }
   > = {};
 
@@ -159,9 +167,12 @@ export function aggregatePaygByDate(items: PaygItem[]): PaygDailyRow[] {
     const bucket = (byKey[key] ??= {
       byUnit: {},
       costs: [],
+      hasExactCosts: false,
     });
-    bucket.byUnit[it.billingUnit] = (bucket.byUnit[it.billingUnit] ?? 0) + it.usageValue;
-    bucket.costs.push(it.cost);
+    if (it.usageValue !== null && it.billingUnit !== 'unknown')
+      bucket.byUnit[it.billingUnit] = (bucket.byUnit[it.billingUnit] ?? 0) + it.usageValue;
+    bucket.costs.push(it.costAmount ?? toDecimalString(it.cost));
+    bucket.hasExactCosts ||= it.costAmount !== undefined;
   }
 
   const rows: PaygDailyRow[] = [];
@@ -173,9 +184,11 @@ export function aggregatePaygByDate(items: PaygItem[]): PaygDailyRow[] {
     // Defensive default: when a single day mixes units, fall back to tokens.
     const billingUnit = unitsPresent.length === 1 ? unitsPresent[0] : 'tokens';
 
+    const costAmount = sumAmountStrings(d.costs);
     const row: PaygDailyRow = {
       period: key,
-      cost: sumCostsExact(d.costs),
+      cost: Number(costAmount),
+      ...(d.hasExactCosts ? { costAmount } : {}),
       currency: site.features.currency,
       billingUnit,
     };
@@ -244,6 +257,7 @@ export interface AggregatedRow {
   tokens_in?: number;
   tokens_out?: number;
   cost: number;
+  costAmount?: string;
   currency: string;
   billingUnit: string;
   [key: string]: unknown;
@@ -259,7 +273,8 @@ interface AccumulatorBucket {
   characters: number;
   voices: number;
   other: Record<string, number>;
-  costs: number[];
+  costs: string[];
+  hasExactCosts: boolean;
   units: Set<string>;
 }
 
@@ -273,12 +288,14 @@ function newBucket(): AccumulatorBucket {
     voices: 0,
     other: {},
     costs: [],
+    hasExactCosts: false,
     units: new Set(),
   };
 }
 
 function accumulateRow(bucket: AccumulatorBucket, row: AggregatedRow): void {
-  bucket.costs.push(row.cost);
+  bucket.costs.push(row.costAmount ?? toDecimalString(row.cost));
+  bucket.hasExactCosts ||= row.costAmount !== undefined;
   if (row.tokens_in) {
     bucket.tokens_in += row.tokens_in;
     bucket.units.add('tokens');
@@ -336,10 +353,12 @@ function bucketToRow(key: string, bucket: AccumulatorBucket): AggregatedRow {
   }
   const unitsList = [...bucket.units].sort();
   const billingUnit = unitsList.length === 1 ? unitsList[0] : 'tokens';
+  const costAmount = sumAmountStrings(bucket.costs);
   return {
     period: key,
     ...usage,
-    cost: sumCostsExact(bucket.costs),
+    cost: Number(costAmount),
+    ...(bucket.hasExactCosts ? { costAmount } : {}),
     currency: site.features.currency,
     billingUnit,
   };

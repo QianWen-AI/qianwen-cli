@@ -55,7 +55,7 @@ function capturedHeaders(fetchMock: ReturnType<typeof vi.fn>): Record<string, st
 describe('DashScopeTransport', () => {
   describe('request composition', () => {
     it('joins the base URL with the request path', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch);
 
       await transport.request({ path: CHAT_PATH, method: 'POST', body: {} });
@@ -64,7 +64,7 @@ describe('DashScopeTransport', () => {
     });
 
     it('attaches the credential as a bearer authorization header', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch);
 
       await transport.request({ path: CHAT_PATH, method: 'POST', body: {} });
@@ -73,7 +73,7 @@ describe('DashScopeTransport', () => {
     });
 
     it('serializes the body as JSON', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch);
 
       await transport.request({ path: CHAT_PATH, method: 'POST', body: { model: 'qwen3.7-max' } });
@@ -82,7 +82,7 @@ describe('DashScopeTransport', () => {
     });
 
     it('sends a caller-supplied pre-serialized body verbatim', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch);
       const rawBody = '{"temperature":2.0}';
 
@@ -92,7 +92,7 @@ describe('DashScopeTransport', () => {
     });
 
     it('merges caller-supplied headers alongside the authorization header', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch);
 
       await transport.request({
@@ -108,7 +108,7 @@ describe('DashScopeTransport', () => {
     });
 
     it('attaches the branded User-Agent and source-config header', async () => {
-      const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+      const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
       const transport = makeTransport(fetchMock as unknown as typeof fetch, 'sk-ws-abc');
 
       await transport.request({ path: CHAT_PATH, method: 'POST', body: {} });
@@ -129,7 +129,7 @@ describe('DashScopeTransport', () => {
         ['oauth-access-token', 'other'],
       ];
       for (const [token, tier] of cases) {
-        const fetchMock = vi.fn(async () => jsonResponse({ ok: true }));
+        const fetchMock = vi.fn<typeof fetch>(async () => jsonResponse({ ok: true }));
         const transport = makeTransport(fetchMock as unknown as typeof fetch, token);
         await transport.request({ path: CHAT_PATH, method: 'POST', body: {} });
         const config = JSON.parse(capturedHeaders(fetchMock)['X-DashScope-Source-Config']!);

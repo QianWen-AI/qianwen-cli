@@ -72,7 +72,7 @@ export function tokenPlanDisplayText(value: string | number | null | undefined):
 
 export function tokenPlanDisplayDate(value: string | null | undefined): string {
   return value && Number.isFinite(Date.parse(value))
-    ? `${formatAsiaShanghaiDate(value, 'datetime')} (Asia/Shanghai)`
+    ? formatAsiaShanghaiDate(value, 'datetime')
     : '—';
 }
 

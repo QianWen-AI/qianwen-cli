@@ -9,6 +9,9 @@ export const API_PRODUCT_BSS = 'BssOpenAPI-V3';
 export const API_PRODUCT_BSS_PAYMENT = 'BssOpenApi';
 export const API_PRODUCT_ORCHESTRATION = 'occa-payment';
 export const API_PRODUCT_MODEL_STUDIO_REGIONAL = 'ModelStudioRegional';
+export const API_PRODUCT_MODEL_STUDIO = 'ModelStudio';
+export const API_ACTION_QUERY_SUBSCRIPTION_PACKS = 'PageQuerySubscriptionPackDetail';
+export const TOKENPLAN_SOLO_ADDON_COMMODITY = 'sfm_tokenplansoloaddon_public_cn';
 export const API_ACTION_GENERATE_CLI_ACCESS_TOKEN = 'GenerateCLIAccessToken';
 export const API_VERSION_GENERATE_CLI_ACCESS_TOKEN = '2026-02-10';
 /** Product identifier for gateway service. */
@@ -51,6 +54,8 @@ export const API_TOKENPLAN_SOLO_SUBSCRIPTION =
 export const API_TOKENPLAN_SOLO_QUOTA_CONFIG =
   'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/quota-config';
 export const API_TOKENPLAN_SOLO_USAGE = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage';
+export const API_TOKENPLAN_SOLO_ADDONS =
+  'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/addon/list';
 export const API_TOKENPLAN_SUPPORTED_MODELS =
   'zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listTokenPlanModels';
 export const API_TOKENPLAN_MODEL_PROVIDERS =

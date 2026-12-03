@@ -53,6 +53,34 @@ describe('buildUsageSummaryViewModel', () => {
     },
   };
 
+  it('keeps non-model service usage and settled totals explicit even without model rows', () => {
+    const vm = buildUsageSummaryViewModel({
+      ...mockResponse,
+      pay_as_you_go: {
+        models: [],
+        services: [
+          {
+            service_id: 'rag',
+            service_name: 'Knowledge Base (RAG)',
+            usage: { piece: 3 },
+            cost: 2,
+            currency: 'CNY',
+          },
+        ],
+        total: { cost: 0, currency: 'CNY' },
+        line_item_total: { cost: 2, currency: 'CNY' },
+        total_source: 'settlement',
+      },
+    });
+    expect(vm.payAsYouGo?.isEmpty).toBe(false);
+    expect(vm.payAsYouGo?.rows).toEqual([]);
+    expect(vm.payAsYouGo?.serviceRows).toEqual([
+      { modelId: 'Knowledge Base (RAG)', usage: '3 piece', cost: '¥2' },
+    ]);
+    expect(vm.payAsYouGo?.note).toContain('settled whole-month bill');
+    expect(vm.payAsYouGo?.note).toContain('¥2');
+  });
+
   it('builds view model with all sections', () => {
     const vm = buildUsageSummaryViewModel(mockResponse);
 

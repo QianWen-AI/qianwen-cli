@@ -1,6 +1,6 @@
 import type { Command } from 'commander';
 import type { OutputFormat, ResolvedFormat, ConfigSchema } from '../types/config.js';
-import { visibleWidth, padEndVisible } from '../ui/textWrap.js';
+import { visibleWidth, padEndVisible, wrapText } from '../ui/textWrap.js';
 
 const VALID_FORMATS = ['auto', 'table', 'json', 'text'] as const;
 
@@ -31,7 +31,7 @@ export function resolveFormat(flagFormat?: string, configFormat?: OutputFormat):
 }
 
 function resolveFormatRaw(flagFormat?: string, configFormat?: OutputFormat): ResolvedFormat {
-  if (flagFormat) {
+  if (flagFormat !== undefined) {
     if (!isValidFormat(flagFormat)) {
       rejectInvalidFormat(flagFormat);
     }
@@ -77,7 +77,7 @@ export function resolveExplicitFormat(cmd: Command): string | undefined {
   let current: Command | null = cmd;
   while (current) {
     const opts = current.opts();
-    if (opts.format && typeof opts.format === 'string') {
+    if (typeof opts.format === 'string') {
       return opts.format;
     }
     current = current.parent ?? null;
@@ -140,4 +140,23 @@ export function formatTextTable(headers: string[], rows: string[][], padding: nu
   );
 
   return [headerLine, ...dataLines].join('\n');
+}
+
+/** Keep every field readable when a plain table exceeds the terminal width. */
+export function formatResponsiveTextTable(
+  headers: string[],
+  rows: string[][],
+  width = process.stdout.columns || 120,
+  padding = 2,
+): string {
+  const table = formatTextTable(headers, rows, padding);
+  if (table.split('\n').every((line) => visibleWidth(line) <= width)) return table;
+  return rows
+    .map((row, index) =>
+      [
+        `Item ${index + 1}`,
+        ...headers.flatMap((header, cell) => wrapText(`${header}: ${row[cell] ?? '—'}`, width)),
+      ].join('\n'),
+    )
+    .join('\n\n');
 }

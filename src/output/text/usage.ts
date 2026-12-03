@@ -83,10 +83,16 @@ function renderPayAsYouGoTable(section: NonNullable<UsageSummaryViewModel['payAs
   const headers = ['Model', 'Usage', 'Cost'];
   const rows = section.rows.map((row) => [row.modelId, row.usage, row.cost]);
 
-  // Add total row
-  rows.push(['Total', '—', section.total.cost]);
-
-  return formatTextTable(headers, rows, 2);
+  const tables: string[] = [];
+  if (!section.serviceRows?.length) rows.push(['Total', '—', section.total.cost]);
+  if (rows.length) tables.push(formatTextTable(headers, rows, 2));
+  if (section.serviceRows?.length) {
+    const services = section.serviceRows.map((row) => [row.modelId, row.usage, row.cost]);
+    services.push(['Total (models + services)', '—', section.total.cost]);
+    tables.push(formatTextTable(['Service', 'Usage', 'Cost'], services, 2));
+  }
+  if (section.note) tables.push(`  ${section.note}`);
+  return tables.join('\n');
 }
 
 // ── Usage Breakdown Text Renderer ────────────────────────────────────
@@ -161,11 +167,19 @@ export function renderTextUsageBreakdown(vm: UsageBreakdownViewModel): void {
 export function renderTextUsagePayg(
   items: ReadonlyArray<PayAsYouGoRowViewModel>,
   total: { cost: string },
+  services?: ReadonlyArray<PayAsYouGoRowViewModel>,
+  note?: string,
 ): void {
   const headers = ['Model', 'Usage', 'Cost'];
   const rows = items.map((row) => [row.modelId, row.usage, row.cost]);
-  rows.push(['Total', '\u2014', total.cost]);
-  console.log(formatTextTable(headers, rows, 0));
+  if (!services?.length) rows.push(['Total', '—', total.cost]);
+  if (rows.length) console.log(formatTextTable(headers, rows, 0));
+  if (services?.length) {
+    const serviceRows = services.map((row) => [row.modelId, row.usage, row.cost]);
+    serviceRows.push(['Total (models + services)', '—', total.cost]);
+    console.log(formatTextTable(['Service', 'Usage', 'Cost'], serviceRows, 0));
+  }
+  if (note) console.log(note);
 }
 
 // ── Usage Logs Text Renderer ─────────────────────────────────────────

@@ -13,22 +13,25 @@ import { handleError, CliError } from '../../utils/errors.js';
 import { EXIT_CODES } from '../../utils/exit-codes.js';
 import { createServices } from '../../services/index.js';
 import { defaultCurrentMonthCycle, parseChargeType } from './shared.js';
+import { billingSummaryNote } from './deprecation.js';
+import { addHelpSection, setLongDescription } from '../../utils/commander-helpers.js';
 
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 
 export function registerBillingSummaryCommand(parent: Command): void {
   const summary = parent
     .command('summary')
-    .description('Settled bill totals for an inclusive YYYY-MM cycle window')
-    .option('--from <cycle>', 'Start cycle (YYYY-MM)')
-    .option('--to <cycle>', 'End cycle (YYYY-MM)')
+    .description('Settled bill totals (deprecated; use billing overview)')
+    .option('--from <cycle>', 'Start month, inclusive (YYYY-MM)')
+    .option('--to <cycle>', 'End month, inclusive (YYYY-MM)')
     .addOption(
-      new Option('--charge-type <type>', 'Charge type filter: all (default), subscription, payg')
+      new Option('--charge-type <type>', 'Filter by charge type (default: all)')
         .choices(['all', 'subscription', 'payg'])
         .default('all'),
     )
-    .option('--format <fmt>', 'Output format: table, json, text (default: auto)');
-
+    .option('--format <fmt>', 'Output format (default: auto)');
+  setLongDescription(summary, 'Settled bill totals for an inclusive YYYY-MM cycle window.');
+  addHelpSection(summary, 'Note', [billingSummaryNote()]);
   summary.action(billingSummaryAction(summary));
 }
 
@@ -37,10 +40,21 @@ export function billingSummaryAction(cmd: Command) {
     const config = getEffectiveConfig();
     const format = resolveFormatFromCommand(this ?? cmd, config);
 
-    const chargeType = parseChargeType(options.chargeType);
+    let chargeType: ReturnType<typeof parseChargeType>;
+    try {
+      chargeType = parseChargeType(options.chargeType);
+    } catch (error) {
+      handleError(error, format);
+      return;
+    }
     const defaults = defaultCurrentMonthCycle();
 
-    if (typeof options.from === 'string' && !MONTH_PATTERN.test(options.from)) {
+    if (
+      options.from !== undefined &&
+      (typeof options.from !== 'string' ||
+        options.from.length !== 7 ||
+        !MONTH_PATTERN.test(options.from))
+    ) {
       handleError(
         new CliError({
           code: 'INVALID_ARGUMENT',
@@ -51,7 +65,10 @@ export function billingSummaryAction(cmd: Command) {
       );
       return;
     }
-    if (typeof options.to === 'string' && !MONTH_PATTERN.test(options.to)) {
+    if (
+      options.to !== undefined &&
+      (typeof options.to !== 'string' || options.to.length !== 7 || !MONTH_PATTERN.test(options.to))
+    ) {
       handleError(
         new CliError({
           code: 'INVALID_ARGUMENT',
@@ -65,6 +82,17 @@ export function billingSummaryAction(cmd: Command) {
 
     const from = typeof options.from === 'string' ? options.from : defaults.from;
     const to = typeof options.to === 'string' ? options.to : defaults.to;
+    if (from > to) {
+      handleError(
+        new CliError({
+          code: 'INVALID_ARGUMENT',
+          message: '--from must not be later than --to.',
+          exitCode: 4,
+        }),
+        format,
+      );
+      return;
+    }
 
     try {
       ensureAuthenticated();
@@ -88,6 +116,7 @@ export function billingSummaryAction(cmd: Command) {
           totals: {
             aftertaxAmount: data.totals.aftertaxAmount,
           },
+          note: billingSummaryNote(),
         };
         outputJSON(jsonPayload);
         return;
@@ -99,6 +128,7 @@ export function billingSummaryAction(cmd: Command) {
       } else {
         await renderBillingSummaryInk(vm);
       }
+      console.error(`Note: ${billingSummaryNote()}`);
     } catch (error) {
       handleError(error, format);
     }

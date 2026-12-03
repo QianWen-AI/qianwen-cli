@@ -19,6 +19,8 @@ import type { DefaultModelResolver } from '../../src/services/default-model-reso
 import type { AssetPolicy } from '../../src/services/asset-policy.js';
 import type { ChatClient } from '../../src/api/providers/dashscope/chat-client.js';
 import type { ChatStreamEvent } from '../../src/types/chat.js';
+import { ModelDeprecationGuard } from '../../src/services/model-deprecation-guard.js';
+import { makeMockCachedFetcher } from '../helpers/service-mocks.js';
 
 function makeRegistry(): MappingRegistry {
   const registry = new MappingRegistry();
@@ -540,9 +542,8 @@ describe('ChatService.createStream', () => {
 
 describe('ChatService.lastDeprecationNotice', () => {
   it('stores the notice when the deprecation guard fires', async () => {
-    const guard = {
-      notifyIfDeprecated: vi.fn().mockResolvedValue('model retiring soon'),
-    };
+    const guard = new ModelDeprecationGuard({ cache: makeMockCachedFetcher() });
+    vi.spyOn(guard, 'notifyIfDeprecated').mockResolvedValue('model retiring soon');
     const svc = new ChatService(makeService({ deprecationGuard: guard }));
 
     await svc.buildRequest({ prompt: 'hi' });
@@ -551,9 +552,8 @@ describe('ChatService.lastDeprecationNotice', () => {
   });
 
   it('stays null when the guard returns null', async () => {
-    const guard = {
-      notifyIfDeprecated: vi.fn().mockResolvedValue(null),
-    };
+    const guard = new ModelDeprecationGuard({ cache: makeMockCachedFetcher() });
+    vi.spyOn(guard, 'notifyIfDeprecated').mockResolvedValue(null);
     const svc = new ChatService(makeService({ deprecationGuard: guard }));
 
     await svc.buildRequest({ prompt: 'hi' });

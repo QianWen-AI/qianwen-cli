@@ -30,6 +30,26 @@ import type {
   SettleBillTotals,
 } from '../types/billing-extra.js';
 import type { GetFundAccountAvailableAmountResponse, BalanceSummaryDto } from '../types/balance.js';
+import type { BillingOverviewOptions } from '../types/billing-account.js';
+import type { BillingPaygOptions, BillingFilterDimension } from '../types/billing-payg.js';
+import { getAccountBalance, getBillingOverview, getBillingTotalDue } from './billing-account.js';
+import {
+  getBillingApiKeyFilterOptions,
+  getPaygBreakdown,
+  DEFAULT_BILLING_PAYG_NAME_METADATA,
+  type BillingPaygCollectionCache,
+} from './billing-payg-service.js';
+import { collectBillingPaygRows } from './billing-payg-collection.js';
+import { getBillingFilterOptions } from './billing-filter-options.js';
+import {
+  BillingQueryContext,
+  protocolError,
+  queryRecord,
+  strictAmount,
+  strictCurrency,
+  sumQueryAmounts,
+  safeQueryError,
+} from './billing-query.js';
 import {
   transformUsageLimit,
   transformConsumeBreakdown,
@@ -42,7 +62,6 @@ import {
   aggregateMonthly,
   aggregateQuarterly,
   fillDailyGaps,
-  mergePaygModelData,
   type PaygItem,
   type PaygDailyRow,
   type AggregatedRow,
@@ -69,7 +88,6 @@ import type {
 export { sumAmountStrings } from '../utils/amount.js';
 
 const API_PRODUCT_BSS = 'BssOpenAPI-V3';
-const API_ACTION_CONSUME_SUMMARY = 'MaasListConsumeSummary';
 const BREAKDOWN_CACHE_TTL_MS = 30 * 1000;
 const RECHARGE_POLL_INTERVAL_MS = 5_000;
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
@@ -542,7 +560,7 @@ export function inferBillingUnit(stepUnit: string, billingItemCode?: string): st
   const perMatch = stepUnit.match(/^Per\s+\S+\s+(.+)$/i);
   if (perMatch) return perMatch[1]!.toLowerCase();
 
-  return 'tokens';
+  return stepUnit.trim().toLowerCase() || 'unknown';
 }
 
 /** Convert BillQuantity × step size to raw units. */
@@ -593,7 +611,10 @@ export function parseBillingItem(
   const mode = costMode ?? 'full';
   const billingDate = item.BillingDate ?? '';
   const billingMonth = item.BillingMonth ?? '';
-  const modelId = item.BaseModel ?? item.ModelName ?? item.Model ?? item.JobId ?? 'Other';
+  const modelId =
+    [item.BaseModel, item.ModelName, item.Model]
+      .find((value) => typeof value === 'string' && value.trim() && !value.startsWith('DIMENSION_'))
+      ?.trim() ?? '';
   const billQuantity = toNumber(item.BillQuantity);
   const stepUnit = item.StepQuantityUnit ?? '';
   const billingItemCode = item.BillingItemCode ?? '';
@@ -668,16 +689,58 @@ export interface PaygBreakdownOptions {
   modelFilter?: string;
 }
 
-interface RawConsumeData {
-  Data?: ConsumeSummaryLineItem[];
-}
-
 export class BillingService {
   constructor(
     private readonly apiClient: ApiClient,
     private readonly billingAdapter: BillingAdapter,
     private readonly cache: CachedFetcher,
   ) {}
+
+  async getBillingOverview(options: BillingOverviewOptions, now?: Date) {
+    try {
+      return await getBillingOverview(this.apiClient, options, now);
+    } catch (error) {
+      throw safeQueryError(error);
+    }
+  }
+
+  async getBillingTotalDue(signal?: AbortSignal) {
+    try {
+      return await getBillingTotalDue(this.apiClient, signal);
+    } catch (error) {
+      throw safeQueryError(error);
+    }
+  }
+
+  async getAccountBalance(signal?: AbortSignal) {
+    try {
+      return await getAccountBalance(this.apiClient, signal);
+    } catch (error) {
+      throw safeQueryError(error);
+    }
+  }
+
+  async getPaygBillBreakdown(
+    options: BillingPaygOptions,
+    validationTime?: Date,
+    collection?: BillingPaygCollectionCache,
+  ) {
+    try {
+      return await getPaygBreakdown(this.apiClient, options, undefined, validationTime, collection);
+    } catch (error) {
+      throw safeQueryError(error);
+    }
+  }
+
+  async getPaygFilterValues(dimension: BillingFilterDimension, signal?: AbortSignal) {
+    try {
+      if (dimension === 'API_KEY_ID')
+        return await getBillingApiKeyFilterOptions(this.apiClient, signal);
+      return await getBillingFilterOptions(this.apiClient, dimension, signal);
+    } catch (error) {
+      throw safeQueryError(error);
+    }
+  }
 
   /**
    * Call a recharge API while retaining its stage for CLI-safe error mapping.
@@ -1316,8 +1379,8 @@ export class BillingService {
     return Math.round((to.getTime() - from.getTime()) / (1000 * 60 * 60 * 24)) + 1;
   }
 
-  async getSettleBillSummary(opts: SettleBillSummaryOptions): Promise<SettleBillSummary> {
-    const raw = await this.apiClient.callFlatApi<ListSettleBillTotalSummaryResponse>({
+  private fetchSettleBillSummary(opts: SettleBillSummaryOptions) {
+    return this.apiClient.callFlatApi<ListSettleBillTotalSummaryResponse>({
       product: API_PRODUCT_BSS,
       action: 'ListSettleBillTotalSummary',
       params: {
@@ -1326,6 +1389,10 @@ export class BillingService {
         ...(opts.chargeType && opts.chargeType !== 'all' ? { ChargeType: opts.chargeType } : {}),
       },
     });
+  }
+
+  async getSettleBillSummary(opts: SettleBillSummaryOptions): Promise<SettleBillSummary> {
+    const raw = await this.fetchSettleBillSummary(opts);
     const dto: SettleBillSummaryDto = transformSettleBillSummary(raw);
 
     // The server (ListSettleBillTotalSummary) only returns cycles that have a
@@ -1367,50 +1434,94 @@ export class BillingService {
     };
   }
 
+  private async getPaygSettlementAmount(from: string, to: string): Promise<number | null> {
+    const response = queryRecord(
+      await this.fetchSettleBillSummary({ from, to, chargeType: 'postpaid' }),
+    );
+    if (
+      !response ||
+      response.Success === false ||
+      response.success === false ||
+      response.failed === true ||
+      [response.Code, response.code].some(
+        (code) =>
+          code !== undefined &&
+          ((typeof code !== 'number' && typeof code !== 'string') ||
+            !['200', 'Success', 'SUCCESS', 'OK'].includes(String(code))),
+      ) ||
+      !Array.isArray(response.Data) ||
+      strictCurrency(response.Currency ?? site.features.currency) !== site.features.currency
+    )
+      return null;
+
+    const expectedCycles = new Set(this.enumerateMonths(from, to).map(toCompactCycle));
+    const amounts = new Map<string, string>();
+    for (const value of response.Data) {
+      const row = queryRecord(value);
+      const rawCycle = row?.BillingCycle;
+      if (typeof rawCycle !== 'string' || !/^\d{4}-?\d{2}$/.test(rawCycle)) return null;
+      const cycle = toCompactCycle(rawCycle);
+      const amount = strictAmount(row?.TotalPricePostTaxFee ?? row?.AftertaxAmount);
+      const previousAmount = amounts.get(cycle);
+      if (
+        !expectedCycles.has(cycle) ||
+        amount === null ||
+        (previousAmount !== undefined && previousAmount !== amount) ||
+        strictCurrency(row?.Currency ?? site.features.currency) !== site.features.currency
+      )
+        return null;
+      amounts.set(cycle, amount);
+    }
+    if (!amounts.size || amounts.size !== expectedCycles.size) return null;
+
+    const total = Number(sumQueryAmounts([...amounts.values()]));
+    return Number.isFinite(total) ? total : null;
+  }
+
   async getPaygSummary(options: PaygSummaryOptions): Promise<PayAsYouGo> {
     const fromDate = normalizeToFullDate(options.from, 'start');
     const toDate = normalizeToFullDate(options.to, 'end');
 
-    const fromMonth = fromDate.substring(0, 7);
-    const toMonth = toDate.substring(0, 7);
-
-    const [items, settleBill, costAnalysis] = await Promise.all([
-      this.fetchPaygItems(fromDate, toDate, undefined, 'MONTHLY'),
-      this.getSettleBillSummary({ from: fromMonth, to: toMonth, chargeType: 'postpaid' }).catch(
-        () => null,
-      ),
-      this.fetchPaygCostByModel(fromMonth, toMonth).catch(() => null),
-    ]);
-
-    // When MaasDescribeCostAnalysis succeeded, use its server-side aggregated
-    // per-model costs (no pagination issue) merged with usage data from items.
-    // Fall back to the original client-side aggregation otherwise.
-    let models: PayAsYouGo['models'];
-    let aggregatedTotalCost: number;
-
-    if (costAnalysis && costAnalysis.length > 0) {
-      models = mergePaygModelData(costAnalysis, items);
-      aggregatedTotalCost = models.reduce((sum, m) => sum + m.cost, 0);
-    } else {
-      const aggregated = aggregatePaygByModel(items);
-      models = aggregated.models;
-      aggregatedTotalCost = aggregated.total.cost;
-    }
-
-    // Prefer the settlement total when it parses to a finite number — a
-    // legitimate 0 (fee waiver / full credit offset / net-zero refund) must
-    // not fall back to the aggregated total.
-    let settlementTotal = aggregatedTotalCost;
-    if (settleBill && settleBill.cycles.some((c) => c.settled)) {
-      const parsed = parseFloat(settleBill.totals.aftertaxAmount);
-      if (Number.isFinite(parsed)) {
-        settlementTotal = parsed;
-      }
-    }
-
+    const wholeMonths =
+      fromDate.endsWith('-01') && toDate === normalizeToFullDate(toDate.slice(0, 7), 'end');
+    const items = await this.fetchPaygItems(
+      fromDate,
+      toDate,
+      undefined,
+      wholeMonths ? 'MONTHLY' : 'DAILY',
+    );
+    const modelItems = items.filter((item) => item.modelId);
+    const serviceItems = items
+      .filter((item) => !item.modelId)
+      .map((item) => ({ ...item, modelId: item.serviceId ?? 'unknown' }));
+    const models = aggregatePaygByModel(modelItems).models;
+    const services = aggregatePaygByModel(serviceItems).models.map((item) => ({
+      service_id: item.model_id,
+      service_name:
+        DEFAULT_BILLING_PAYG_NAME_METADATA.serviceAliases?.get(item.model_id) ?? item.model_id,
+      usage: item.usage,
+      cost: item.cost,
+      currency: item.currency,
+    }));
+    const lineItemCost = Number(
+      sumAmountStrings(items.map((item) => item.costAmount ?? toDecimalString(item.cost))),
+    );
+    // A whole-month settled total is a separate accounting source. It must never replace a daily range.
+    const settlementAmount = wholeMonths
+      ? await this.getPaygSettlementAmount(fromDate.slice(0, 7), toDate.slice(0, 7)).catch(
+          () => null,
+        )
+      : null;
     return {
       models,
-      total: { cost: settlementTotal, currency: site.features.currency },
+      ...(services.length ? { services } : {}),
+      total: {
+        cost: settlementAmount ?? lineItemCost,
+        currency: site.features.currency,
+      },
+      line_item_total: { cost: lineItemCost, currency: site.features.currency },
+      total_source: settlementAmount !== null ? 'settlement' : 'line_items',
+      collectionCompleteness: 'complete',
     };
   }
 
@@ -1439,90 +1550,67 @@ export class BillingService {
     modelFilter?: string,
     granularity: 'DAILY' | 'MONTHLY' = 'DAILY',
   ): Promise<PaygItem[]> {
-    const collected: PaygItem[] = [];
-
-    for (const [monthStart, monthEnd] of splitIntoMonths(fromDate, toDate)) {
-      const params: Record<string, unknown> =
-        granularity === 'MONTHLY'
-          ? {
-              Console: true,
-              Granularity: 'MONTHLY',
-              ChargeTypes: ['postpaid'],
-              BillingMonth: monthStart.substring(0, 7),
-              MaxResults: 100,
-              CurrentPage: 1,
-            }
-          : {
-              Console: true,
-              Granularity: 'DAILY',
-              ChargeTypes: ['postpaid'],
-              StartBillingDate: monthStart,
-              EndBillingDate: monthEnd,
-              MaxResults: 100,
-              CurrentPage: 1,
-              SortName: 'BillingDate',
-              SortOrder: 'DESC',
-            };
-      if (modelFilter) params['ModelNames'] = [modelFilter];
-
-      const response = await this.apiClient.callFlatApi<RawConsumeData>({
-        product: API_PRODUCT_BSS,
-        action: API_ACTION_CONSUME_SUMMARY,
-        params,
+    const ctx = new BillingQueryContext();
+    try {
+      const monthly = granularity === 'MONTHLY';
+      const rows = await collectBillingPaygRows(this.apiClient, ctx, {
+        granularity: monthly ? 'month' : 'day',
+        from: monthly ? fromDate.slice(0, 7) : fromDate,
+        to: monthly ? toDate.slice(0, 7) : toDate,
+        page: 1,
+        pageSize: 100,
+        ...(modelFilter ? { model: modelFilter } : {}),
       });
-
-      for (const item of response.Data ?? []) {
-        const parsed = this.billingAdapter.toNormalizedItem(item);
-        if (!parsed || parsed.isFree) continue;
-        collected.push({
-          billingDate: parsed.billingDate,
-          billingMonth: parsed.billingMonth,
-          modelId: parsed.modelId,
-          usageValue: parsed.usageValue,
-          cost: parsed.cost,
-          billingUnit: parsed.billingUnit,
-        });
-      }
-    }
-
-    return collected;
-  }
-
-  private async fetchPaygCostByModel(
-    fromMonth: string,
-    toMonth: string,
-  ): Promise<ConsumeBreakdownRow[]> {
-    const startDate = toCompactCycle(fromMonth);
-    const endDate = toCompactCycle(toMonth);
-    const cacheKey = `payg-cost-by-model:${startDate}:${endDate}`;
-
-    const raw = await this.cache.getOrFetch(cacheKey, BREAKDOWN_CACHE_TTL_MS, async () =>
-      this.apiClient.callFlatApi<MaasDescribeCostAnalysisResponse>({
-        product: API_PRODUCT_BSS,
-        action: 'MaasDescribeCostAnalysis',
-        params: {
-          BizType: 'MAAS_CONSUME_ANALYSIS',
-          ChargeTypes: ['postpaid'],
-          Granularity: 'MONTH',
-          TimePeriod: { Start: startDate, End: endDate },
-          TopNum: 20,
-          GroupBy: [{ Code: 'BASE_MODEL', Type: 'Dimensions' }],
-          Filter: {
-            Dimensions: [{ Code: 'LINE_ITEM_CATEGORY', Values: ['TaxFee'], SelectType: 'NOT' }],
+      return rows.flatMap((row) => {
+        const parsed = this.billingAdapter.toNormalizedItem(row as ConsumeSummaryLineItem);
+        if (parsed?.isFree) return [];
+        const amount = strictAmount(row.RequireAmount);
+        const currency = strictCurrency(row.Currency ?? site.features.currency);
+        if (
+          amount === null ||
+          !Number.isFinite(Number(amount)) ||
+          currency !== site.features.currency
+        )
+          throw protocolError('Usage cost or currency cannot be represented by the legacy output.');
+        const quantity = strictAmount(row.BillQuantity);
+        if (quantity === '0.00' && amount === '0.00') return [];
+        const modelId = parsed?.modelId ?? '';
+        const serviceId =
+          typeof row.CommodityCode === 'string' && row.CommodityCode.trim()
+            ? row.CommodityCode.trim()
+            : typeof row.ProductCode === 'string' && row.ProductCode.trim()
+              ? row.ProductCode.trim()
+              : 'unknown';
+        const objectService = DEFAULT_BILLING_PAYG_NAME_METADATA.objectKinds?.has(serviceId);
+        const stepUnit = typeof row.StepQuantityUnit === 'string' ? row.StepQuantityUnit : '';
+        return [
+          {
+            billingDate: typeof row.BillingDate === 'string' ? row.BillingDate : '',
+            billingMonth: typeof row.BillingMonth === 'string' ? row.BillingMonth : '',
+            modelId: objectService ? '' : modelId,
+            serviceId,
+            usageValue: quantity === null ? null : computeUsageValue(Number(quantity), stepUnit),
+            cost: Number(amount),
+            costAmount: amount,
+            billingUnit: inferBillingUnit(
+              stepUnit,
+              typeof row.BillingItemCode === 'string' ? row.BillingItemCode : undefined,
+            ),
           },
-        },
-      }),
-    );
-
-    const dto = transformConsumeBreakdown(raw);
-    return dto.rows;
+        ];
+      });
+    } catch (error) {
+      throw safeQueryError(error);
+    } finally {
+      ctx.close();
+    }
   }
 
   private shapeBreakdown(
     rows: Array<AggregatedRow | PaygDailyRow>,
     options: PaygBreakdownOptions,
   ): UsageBreakdownResponse {
-    const costStrings = rows.map((r) => toDecimalString(r.cost ?? 0));
+    const costStrings = rows.map((r) => r.costAmount ?? toDecimalString(r.cost ?? 0));
     const totalCost = parseFloat(sumAmountStrings(costStrings));
     const sumKey = (key: string): number =>
       rows.reduce((s, r) => s + ((r as Record<string, number>)[key] ?? 0), 0);
@@ -1541,7 +1629,15 @@ export class BillingService {
       const flat = r as Record<string, unknown>;
       if (flat.tokens_in != null) out.tokens_in = flat.tokens_in as number;
       if (flat.tokens_out != null) out.tokens_out = flat.tokens_out as number;
-      const usage: Record<string, number> = {};
+      const usage: Record<string, number> = {
+        ...((flat.otherUsage as Record<string, number> | undefined) ?? {}),
+      };
+      for (const [key, value] of Object.entries(flat))
+        if (
+          !['tokens_in', 'tokens_out', 'cost', 'period', 'currency', 'billingUnit'].includes(key) &&
+          typeof value === 'number'
+        )
+          usage[key] = value;
       if (flat.images != null) usage.images = flat.images as number;
       if (flat.seconds != null) usage.seconds = flat.seconds as number;
       if (flat.characters != null) usage.characters = flat.characters as number;
@@ -1561,6 +1657,10 @@ export class BillingService {
     if (totalImages > 0) totalUsage.images = Math.round(totalImages);
     if (totalSeconds > 0) totalUsage.seconds = Math.round(totalSeconds);
     if (totalCharacters > 0) totalUsage.characters = Math.round(totalCharacters);
+    for (const row of breakdownRows)
+      for (const [key, value] of Object.entries(row.usage ?? {}))
+        if (!['images', 'seconds', 'characters'].includes(key) && value !== undefined)
+          totalUsage[key] = (totalUsage[key] ?? 0) + value;
     if (Object.keys(totalUsage).length > 0) total.usage = totalUsage;
 
     void this.cache;

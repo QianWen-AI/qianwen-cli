@@ -40,11 +40,7 @@ vi.mock('../../src/auth/credentials.js', async (orig) => {
 
 import { AuthService } from '../../src/services/auth-service.js';
 import type { AuthClient } from '../../src/api/auth-client.js';
-import type {
-  AuthStatus,
-  DeviceFlowInitResponse,
-  DeviceFlowPollResponse,
-} from '../../src/types/auth.js';
+import type { AuthStatus, DeviceFlowInitResponse } from '../../src/types/auth.js';
 
 interface AuthClientStub extends AuthClient {
   authorizeDeviceFlow: ReturnType<typeof vi.fn>;
@@ -242,10 +238,3 @@ describe('AuthService.logout', () => {
     expect(client.logout).toHaveBeenCalledTimes(1);
   });
 });
-
-// ────────────────────────────────────────────────────────────────────
-// Deprecated forms (still in use by some callers)
-// ────────────────────────────────────────────────────────────────────
-
-// Deprecated wrappers (deviceFlowInit/Poll/setPkceVerifier) have been removed.
-// All callers now use loginInit/loginPoll directly.

@@ -1,7 +1,7 @@
 import React from 'react';
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Box, Text } from 'ink';
-import { render } from 'ink-testing-library';
+import { render, cleanup } from 'ink-testing-library';
 import stripAnsi from 'strip-ansi';
 import { Section } from '../../src/ui/Section.js';
 import { site } from '../../src/site.js';
@@ -25,7 +25,22 @@ beforeEach(() => {
   Object.defineProperty(process.stdout, 'columns', { value: 80, configurable: true });
 });
 afterEach(() => {
+  cleanup();
   Object.defineProperty(process.stdout, 'columns', { value: ORIGINAL_COLUMNS, configurable: true });
+});
+
+it('repeated production component mounts remove their resize listeners on unmount', async () => {
+  const before = process.stdout.listenerCount('resize');
+  for (let i = 0; i < 12; i++) {
+    const screen = render(
+      <Section title="Lifecycle">
+        <Text>content</Text>
+      </Section>,
+    );
+    await vi.waitFor(() => expect(process.stdout.listenerCount('resize')).toBeGreaterThan(before));
+    screen.unmount();
+    await vi.waitFor(() => expect(process.stdout.listenerCount('resize')).toBe(before));
+  }
 });
 
 describe('Section', () => {

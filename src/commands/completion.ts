@@ -73,29 +73,77 @@ if ! whence compdef >/dev/null 2>&1; then
 fi
 
 ${fnName}() {
+  local -a words=("\${words[@]}")
+  local CURRENT=$CURRENT prefixIndex=2
+  # Keep dispatch positions relative to the command after leading global flags.
+  while (( prefixIndex < CURRENT )); do
+    case "\${words[prefixIndex]}" in
+      --format)
+        if (( prefixIndex + 1 >= CURRENT )); then break; fi
+        (( prefixIndex += 2 )) ;;
+      --format=*|--quiet|-q) (( prefixIndex += 1 )) ;;
+      *) break ;;
+    esac
+  done
+  if (( prefixIndex > 2 )); then
+    words=("\${words[1]}" "\${(@)words[prefixIndex,-1]}")
+    (( CURRENT -= prefixIndex - 2 ))
+  fi
   local cur="\${words[-1]}" prev="\${words[-2]}"
+  if (( CURRENT > 4 )) && [[ "\${words[2]} \${words[3]} \${words[4]}" == "subscription tokenplan payment-result" ]]; then
+    return 0
+  fi
+
+  local addonPath="\${words[2]} \${words[3]} \${words[4]} \${words[5]}" fixtureEdition='' token expectEdition=0
+  if [[ "$addonPath" == "subscription tokenplan addons list" ]]; then
+    for token in "\${words[@]}"; do
+      if (( expectEdition )); then fixtureEdition="$token"; expectEdition=0; fi
+      case "$token" in
+        --edition) expectEdition=1 ;;
+        --edition=*) fixtureEdition="\${token#--edition=}"; expectEdition=0 ;;
+      esac
+    done
+    case "$cur" in
+      --status=*|--edition=*) prev="\${cur%%=*}"; cur="\${cur#*=}"; compset -P '*=' ;;
+    esac
+  fi
 
   # ── Option value completions (global, position-independent) ──────────────
   case "$prev" in
     --format)      compadd table json text; return ;;
-    --edition)     compadd all individual team; return ;;
+    --edition)
+      if [[ "\${words[4]}" == addons ]]; then compadd individual team; else compadd all individual team; fi
+      return ;;
     --billing-cycle) compadd monthly quarterly yearly; return ;;
     --granularity) compadd day month; return ;;
     --period)      compadd today yesterday week month last-month quarter year; return ;;
     --shell)       compadd bash zsh fish; return ;;
     --input|--output|--modality) compadd text image audio video; return ;;
-    --charge-type) compadd all postpaid prepaid; return ;;
-    --group-by)    compadd model api-key; return ;;
+    --charge-type) compadd all payg subscription; return ;;
+    --group-by)
+      if [[ "\${words[2]} \${words[3]}" == "billing breakdown" ]]; then compadd model api-key; fi
+      return ;;
     --thinking)    compadd true false; return ;;
     --upload)      compadd auto oss; return ;;
     --texture-quality) compadd standard detailed; return ;;
     --response-format) compadd url b64; return ;;
-    --type)        compadd purchase renew upgrade; return ;;
+    --list-filter-values) compadd service model api-key production-step fee-type; return ;;
+    --type)        compadd purchase renew upgrade refund; return ;;
     --source)      compadd official custom; return ;;
     --plan)        compadd token; return ;;
-    --spec-type)   compadd standard pro max; return ;;
+    --seat-type)   compadd standard pro max; return ;;
     --language)    compadd en zh; return ;;
-    --status)      compadd 0 2xx 4xx 5xx; return ;;
+    --assignment)  compadd assigned unassigned; return ;;
+    --payment-status) compadd paid unpaid canceled; return ;;
+    --status)
+      if [[ "\${words[2]} \${words[3]} \${words[4]} \${words[5]}" == "subscription tokenplan addons list" ]]; then
+        if [[ "$fixtureEdition" == team ]]; then compadd active expired refunded all;
+        elif [[ "$fixtureEdition" == individual ]]; then compadd active all;
+        else compadd all; fi
+      elif [[ "\${words[2]} \${words[3]} \${words[4]}" == "subscription tokenplan seats" ]]; then
+        compadd active expired refunded all
+      else compadd 0 2xx 4xx 5xx; fi
+      return ;;
   esac
 
   # ── Top-level dispatch ────────────────────────────────────────────────────
@@ -461,10 +509,19 @@ ${fnName}() {
     billing)
       if (( CURRENT == 3 )); then
         local -a subs
-        subs=('limit:Show billing limit' 'breakdown:Cost breakdown' 'summary:Billing summary' 'balance:Account balance and recharge')
+        subs=('overview:Billing overview' 'total-due:Outstanding balance' 'payg-breakdown:PAYG breakdown' 'limit:Show billing limit' 'balance:Account balance and recharge' 'breakdown:Cost breakdown (deprecated; use payg-breakdown)' 'summary:Billing summary (deprecated; use overview)')
         _describe -t commands 'billing subcommand' subs
       else
         case "\${words[3]}" in
+          overview)
+            _arguments '--from[Start cycle]:from:()' '--to[End cycle]:to:()' '--charge-type[Charge type]:charge-type:(all payg subscription)' '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
+            ;;
+          total-due)
+            _arguments '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
+            ;;
+          payg-breakdown)
+            _arguments '--granularity[Granularity]:granularity:(day month)' '--from[Start date]:from:()' '--to[End date]:to:()' '*--service[Service code]:service:()' '*--model[Model ID]:model:()' '*--api-key-id[API key ID]:api-key-id:()' '--workspace-id[Workspace ID]:workspace-id:()' '*--fee-type[Fee type]:fee-type:()' '--list-filter-values[List account filter values]:dimension:(service model api-key production-step fee-type)' '*--production-step[Production step code]:production-step:()' '--page[Page number]:page:()' '--page-size[Page size]:page-size:()' '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
+            ;;
           limit)
             _arguments '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
             ;;
@@ -475,7 +532,7 @@ ${fnName}() {
               '--from[Start date]:date:()' \\
               '--to[End date]:date:()' \\
               '--period[Period preset]:period:(today yesterday week month last-month quarter year)' \\
-              '--charge-type[Charge type]:type:(all postpaid prepaid)' \\
+              '--charge-type[Charge type]:type:(all payg subscription)' \\
               '--top[Top N rows]:n:()' \\
               '--format[Output format]:format:(table json text)' \\
               '(-h --help)'{-h,--help}'[Show help]'
@@ -484,7 +541,7 @@ ${fnName}() {
             _arguments \\
               '--from[Start cycle]:cycle:()' \\
               '--to[End cycle]:cycle:()' \\
-              '--charge-type[Charge type]:type:(all postpaid prepaid)' \\
+              '--charge-type[Charge type]:type:(all payg subscription)' \\
               '--format[Output format]:format:(table json text)' \\
               '(-h --help)'{-h,--help}'[Show help]'
             ;;
@@ -528,7 +585,7 @@ ${fnName}() {
             _arguments \\
               '--from[Start date]:date:()' \\
               '--to[End date]:date:()' \\
-              '--type[Order type]:kind:(purchase renew upgrade)' \\
+              '--order-id[Order ID]:id:()' '--detail[Include order detail]' '--payment-status[Payment status]:status:(paid unpaid canceled)' '--type[Order type]:kind:(purchase renew upgrade refund)' \\
               '--page[Page number]:n:()' \\
               '--page-size[Page size]:n:()' \\
               '--format[Output format]:format:(table json text)' \\
@@ -537,16 +594,26 @@ ${fnName}() {
           tokenplan)
             if (( CURRENT == 4 )); then
               local -a tsubs
-              tsubs=('list:List Token Plan prices and availability for your account.' 'purchase:Purchase an Individual or Team Token Plan.' 'status:Individual and team subscription status' 'seats:List seat instances')
+              tsubs=('list:List Token Plan prices and availability for your account.' 'purchase:Purchase an Individual or Team Token Plan.' 'status:Individual and team subscription status' 'seats:List seat instances' 'addons:List addon packs')
               _describe -t commands 'tokenplan subcommand' tsubs
             else
               case "\${words[4]}" in
                 list)
                   _arguments \\
+                    '--include-models[Include supported models]' \\
                     '--edition[Edition to display (default all)]:edition:(all individual team)' \\
                     '--billing-cycle[Billing cycle (quarterly for Individual only; default monthly)]:cycle:(monthly quarterly yearly)' \\
                     '--format[Output format]:format:(table json text)' \\
                     '(-h --help)'{-h,--help}'[Show help]'
+                  ;;
+                addons)
+                  if (( CURRENT == 5 )); then
+                    local -a asubs
+                    asubs=('list:List addon packs')
+                    _describe -t commands 'addons subcommand' asubs
+                  elif [[ "\${words[5]}" == list ]]; then
+                    _arguments '--edition[Required edition]:edition:(individual team)' '--addon-id[Addon ID]:addon-id:()' '--status[Addon status]:status:(active expired refunded all)' '--page[Page number]:page:()' '--page-size[Page size]:page-size:()' '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
+                  fi
                   ;;
                 purchase)
                   _arguments \\
@@ -561,11 +628,11 @@ ${fnName}() {
                     '(-h --help)'{-h,--help}'[Show help]'
                   ;;
                 status)
-                  _arguments '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
+                  _arguments '--edition[Edition to display]:edition:(all individual team)' '--format[Output format]:format:(table json text)' '(-h --help)'{-h,--help}'[Show help]'
                   ;;
                 seats)
                   _arguments \\
-                    '--spec-type[Seat spec]:type:(standard pro max)' \\
+                    '--seat-type[Seat type]:type:(standard pro max)' '--status[Seat status]:status:(active expired refunded all)' '--assignment[Assignment]:assignment:(assigned unassigned)' '--member-id[Member ID]:id:()' \\
                     '--page[Page number]:n:()' \\
                     '--page-size[Page size]:n:()' \\
                     '--format[Output format]:format:(table json text)' \\
@@ -774,20 +841,65 @@ function generateBashCompletion(): string {
   const cli = site.cliName;
   const fnName = `_${cli}`;
   return `${fnName}() {
+  # Copy the caller's words before shadowing its completion array.
+  local -a completion_words=("\${COMP_WORDS[@]}")
+  local -a COMP_WORDS=("\${completion_words[@]}")
+  local COMP_CWORD=$COMP_CWORD prefix_index=1
+  while (( prefix_index < COMP_CWORD )); do
+    case "\${COMP_WORDS[prefix_index]}" in
+      --format)
+        if [[ "\${COMP_WORDS[prefix_index+1]}" == = ]]; then
+          if (( prefix_index + 2 >= COMP_CWORD )); then break; fi
+          (( prefix_index += 3 ))
+        else
+          if (( prefix_index + 1 >= COMP_CWORD )); then break; fi
+          (( prefix_index += 2 ))
+        fi ;;
+      --format=*|--quiet|-q) (( prefix_index += 1 )) ;;
+      *) break ;;
+    esac
+  done
+  if (( prefix_index > 1 )); then
+    COMP_WORDS=("\${COMP_WORDS[0]}" "\${COMP_WORDS[@]:prefix_index}")
+    (( COMP_CWORD -= prefix_index - 1 ))
+  fi
   local cur prev cmd sub third
   COMPREPLY=()
   cur="\${COMP_WORDS[COMP_CWORD]}"
   prev="\${COMP_WORDS[COMP_CWORD-1]}"
+  if [[ "$prev" == = && "\${COMP_WORDS[COMP_CWORD-2]}" == --format ]]; then prev=--format; fi
   cmd="\${COMP_WORDS[1]}"
   sub="\${COMP_WORDS[2]}"
   third="\${COMP_WORDS[3]}"
+  if (( COMP_CWORD > 3 )) && [[ "$cmd $sub $third" == "subscription tokenplan payment-result" ]]; then
+    return 0
+  fi
+
+  local fixtureEdition='' token expectEdition=0 valuePrefix=''
+  if [[ "$cmd $sub $third \${COMP_WORDS[4]}" == "subscription tokenplan addons list" ]]; then
+    for token in "\${COMP_WORDS[@]}"; do
+      if [ "$expectEdition" -eq 1 ] && [[ "$token" != = ]]; then fixtureEdition="$token"; expectEdition=0; fi
+      case "$token" in
+        --edition) expectEdition=1 ;;
+        --edition=*) fixtureEdition="\${token#--edition=}"; expectEdition=0 ;;
+      esac
+    done
+    if [[ "$prev" == = ]]; then
+      case "\${COMP_WORDS[COMP_CWORD-2]}" in --status|--edition) prev="\${COMP_WORDS[COMP_CWORD-2]}" ;; esac
+    fi
+    case "$cur" in
+      --status=*|--edition=*) prev="\${cur%%=*}"; valuePrefix="$prev="; cur="\${cur#*=}" ;;
+    esac
+  fi
 
   # ── Option value completions ──────────────────────────────────────────────
   case "$prev" in
     --format)
       COMPREPLY=( $(compgen -W "table json text" -- "$cur") ); return 0 ;;
     --edition)
-      COMPREPLY=( $(compgen -W "all individual team" -- "$cur") ); return 0 ;;
+      local editions="all individual team"
+      if [[ "$cmd $sub $third" == "subscription tokenplan addons" ]]; then editions="individual team"; fi
+      COMPREPLY=( $(compgen -P "$valuePrefix" -W "$editions" -- "$cur") ); return 0 ;;
     --billing-cycle)
       COMPREPLY=( $(compgen -W "monthly quarterly yearly" -- "$cur") ); return 0 ;;
     --granularity)
@@ -799,25 +911,41 @@ function generateBashCompletion(): string {
     --input|--output)
       COMPREPLY=( $(compgen -W "text image audio video" -- "$cur") ); return 0 ;;
     --charge-type)
-      COMPREPLY=( $(compgen -W "all postpaid prepaid" -- "$cur") ); return 0 ;;
+      COMPREPLY=( $(compgen -W "all payg subscription" -- "$cur") ); return 0 ;;
     --group-by)
-      COMPREPLY=( $(compgen -W "model api-key" -- "$cur") ); return 0 ;;
+      if [[ "$cmd $sub" == "billing breakdown" ]]; then
+        COMPREPLY=( $(compgen -W "model api-key" -- "$cur") )
+      fi
+      return 0 ;;
     --texture-quality)
       COMPREPLY=( $(compgen -W "standard detailed" -- "$cur") ); return 0 ;;
     --response-format)
       COMPREPLY=( $(compgen -W "url b64" -- "$cur") ); return 0 ;;
+    --list-filter-values)
+      COMPREPLY=( $(compgen -W "service model api-key production-step fee-type" -- "$cur") ); return 0 ;;
     --type)
-      COMPREPLY=( $(compgen -W "purchase renew upgrade" -- "$cur") ); return 0 ;;
+      COMPREPLY=( $(compgen -W "purchase renew upgrade refund" -- "$cur") ); return 0 ;;
     --source)
       COMPREPLY=( $(compgen -W "official custom" -- "$cur") ); return 0 ;;
     --plan)
       COMPREPLY=( $(compgen -W "token" -- "$cur") ); return 0 ;;
-    --spec-type)
+    --seat-type)
       COMPREPLY=( $(compgen -W "standard pro max" -- "$cur") ); return 0 ;;
     --language)
       COMPREPLY=( $(compgen -W "en zh" -- "$cur") ); return 0 ;;
+    --assignment)
+      COMPREPLY=( $(compgen -W "assigned unassigned" -- "$cur") ); return 0 ;;
+    --payment-status)
+      COMPREPLY=( $(compgen -W "paid unpaid canceled" -- "$cur") ); return 0 ;;
     --status)
-      COMPREPLY=( $(compgen -W "0 2xx 4xx 5xx" -- "$cur") ); return 0 ;;
+      local statuses="0 2xx 4xx 5xx"
+      if [[ "$cmd $sub $third \${COMP_WORDS[4]}" == "subscription tokenplan addons list" ]]; then
+        if [[ "$fixtureEdition" == team ]]; then statuses="active expired refunded all";
+        elif [[ "$fixtureEdition" == individual ]]; then statuses="active all";
+        else statuses="all"; fi
+      fi
+      if [[ "$cmd $sub $third" == "subscription tokenplan seats" ]]; then statuses="active expired refunded all"; fi
+      COMPREPLY=( $(compgen -P "$valuePrefix" -W "$statuses" -- "$cur") ); return 0 ;;
     --channel)
       COMPREPLY=( $(compgen -W "${SUPPORTED_CHANNELS.join(' ')}" -- "$cur") ); return 0 ;;
     --range)
@@ -893,6 +1021,9 @@ function generateBashCompletion(): string {
       billing)
         local sub3="\${COMP_WORDS[3]}"
         case "$sub" in
+          overview) COMPREPLY=( $(compgen -W "--from --to --charge-type --format -h --help" -- "$cur") ); return 0 ;;
+          total-due) COMPREPLY=( $(compgen -W "--format -h --help" -- "$cur") ); return 0 ;;
+          payg-breakdown) COMPREPLY=( $(compgen -W "--granularity --from --to --service --model --api-key-id --workspace-id --fee-type --list-filter-values --production-step --page --page-size --format -h --help" -- "$cur") ); return 0 ;;
           limit)     COMPREPLY=( $(compgen -W "--format -h --help" -- "$cur") ); return 0 ;;
           breakdown) COMPREPLY=( $(compgen -W "--group-by --granularity --from --to --period --charge-type --top --format -h --help" -- "$cur") ); return 0 ;;
           summary)   COMPREPLY=( $(compgen -W "--from --to --charge-type --format -h --help" -- "$cur") ); return 0 ;;
@@ -908,14 +1039,21 @@ function generateBashCompletion(): string {
         local sub3="\${COMP_WORDS[3]}"
         case "$sub" in
           status) COMPREPLY=( $(compgen -W "--plan --format -h --help" -- "$cur") ); return 0 ;;
-          orders) COMPREPLY=( $(compgen -W "--from --to --type --page --page-size --format -h --help" -- "$cur") ); return 0 ;;
+          orders) COMPREPLY=( $(compgen -W "--from --to --type --order-id --detail --payment-status --page --page-size --format -h --help" -- "$cur") ); return 0 ;;
           tokenplan)
             case "$sub3" in
-              list)   COMPREPLY=( $(compgen -W "--edition --billing-cycle --format -h --help" -- "$cur") ); return 0 ;;
+              list)   COMPREPLY=( $(compgen -W "--edition --billing-cycle --include-models --format -h --help" -- "$cur") ); return 0 ;;
               purchase) COMPREPLY=( $(compgen -W "--billing-cycle --channel --standard-seat-count --pro-seat-count --max-seat-count --auto-renew --no-auto-renew --format -h --help" -- "$cur") ); return 0 ;;
-              status) COMPREPLY=( $(compgen -W "--format -h --help" -- "$cur") ); return 0 ;;
-              seats)  COMPREPLY=( $(compgen -W "--spec-type --page --page-size --format -h --help" -- "$cur") ); return 0 ;;
-              *)      COMPREPLY=( $(compgen -W "list purchase status seats -h --help" -- "$cur") ); return 0 ;;
+              status) COMPREPLY=( $(compgen -W "--edition --format -h --help" -- "$cur") ); return 0 ;;
+              seats)  COMPREPLY=( $(compgen -W "--seat-type --status --assignment --member-id --page --page-size --format -h --help" -- "$cur") ); return 0 ;;
+              addons)
+                if [[ "\${COMP_WORDS[4]}" == list ]]; then
+                  COMPREPLY=( $(compgen -W "--edition --addon-id --status --page --page-size --format -h --help" -- "$cur") )
+                else
+                  COMPREPLY=( $(compgen -W "list -h --help" -- "$cur") )
+                fi
+                return 0 ;;
+              *)      COMPREPLY=( $(compgen -W "list purchase status seats addons -h --help" -- "$cur") ); return 0 ;;
             esac ;;
         esac ;;
       workspace)
@@ -961,7 +1099,7 @@ function generateBashCompletion(): string {
   # ── Subcommand completions ────────────────────────────────────────────────
   if [ "$cmd" = subscription ] && [ "$sub" = tokenplan ]; then
     if [ "$COMP_CWORD" -eq 3 ]; then
-      COMPREPLY=( $(compgen -W "list purchase status seats" -- "$cur") ); return 0
+      COMPREPLY=( $(compgen -W "list purchase status seats addons" -- "$cur") ); return 0
     fi
     if [ "\${COMP_WORDS[3]}" = purchase ] && [ "$COMP_CWORD" -eq 4 ]; then
       COMPREPLY=( $(compgen -W "${TOKEN_PLAN_PURCHASE_TYPES.join(' ')}" -- "$cur") ); return 0
@@ -979,7 +1117,7 @@ function generateBashCompletion(): string {
       music)      COMPREPLY=( $(compgen -W "generate" -- "$cur") ); return 0 ;;
       task)       COMPREPLY=( $(compgen -W "get" -- "$cur") ); return 0 ;;
       usage)      COMPREPLY=( $(compgen -W "summary breakdown free-tier payg logs" -- "$cur") ); return 0 ;;
-      billing)    COMPREPLY=( $(compgen -W "limit breakdown summary balance" -- "$cur") ); return 0 ;;
+      billing)    COMPREPLY=( $(compgen -W "overview total-due payg-breakdown limit breakdown summary balance" -- "$cur") ); return 0 ;;
       subscription) COMPREPLY=( $(compgen -W "status orders tokenplan" -- "$cur") ); return 0 ;;
       workspace)  COMPREPLY=( $(compgen -W "list limit" -- "$cur") ); return 0 ;;
       support)    COMPREPLY=( $(compgen -W "list view create reply close rate" -- "$cur") ); return 0 ;;
@@ -1084,6 +1222,56 @@ complete -c ${cli} -n '${topGuard}' -a doctor        -d 'Run diagnostics'
 complete -c ${cli} -n '${topGuard}' -a completion    -d 'Install shell tab completion'
 complete -c ${cli} -n '${topGuard}' -a version       -d 'Show CLI version'
 complete -c ${cli} -n '${topGuard}' -a yunqi         -d 'Yunqi activity forums and exhibitors'
+
+function ${helperPrefix}_addon_seen_path
+  set -l tokens (commandline -opc)
+  set -e tokens[1]
+  while test (count $tokens) -gt 0
+    switch $tokens[1]
+      case --format
+        set -e tokens[1..2]
+      case '--format=*' --quiet -q
+        set -e tokens[1]
+      case '*'
+        break
+    end
+  end
+  if test (count $tokens) -lt (count $argv)
+    return 1
+  end
+  for index in (seq (count $argv))
+    if test "$tokens[$index]" != "$argv[$index]"
+      return 1
+    end
+  end
+  return 0
+end
+
+function ${helperPrefix}_addon_statuses
+  set -l edition all
+  set -l expectEdition 0
+  for token in (commandline -opc)
+    if test $expectEdition -eq 1
+      set edition $token
+      set expectEdition 0
+    end
+    switch $token
+      case --edition
+        set expectEdition 1
+      case '--edition=*'
+        set edition (string sub -s 11 -- $token)
+        set expectEdition 0
+    end
+  end
+  switch $edition
+    case team
+      printf '%s\\n' active expired refunded all
+    case individual
+      printf '%s\\n' active all
+    case '*'
+      printf '%s\\n' all
+  end
+end
 
 # ── auth subcommands ──────────────────────────────────────────────────────────
 complete -c ${cli} -n '__fish_seen_subcommand_from auth; and not __fish_seen_subcommand_from login logout status' -f
@@ -1265,11 +1453,11 @@ complete -c ${cli} -n '__fish_seen_subcommand_from version' -l check -d 'Check f
 
 
 # ── billing subcommands ──────────────────────────────────────────────────────
-complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from limit breakdown summary balance' -f
-complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from limit breakdown summary balance' -a limit     -d 'Show billing limit'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from limit breakdown summary balance' -a breakdown -d 'Cost breakdown'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from limit breakdown summary balance' -a summary   -d 'Billing summary'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from limit breakdown summary balance' -a balance   -d 'Account balance and recharge'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -f
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a limit     -d 'Show billing limit'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a breakdown -d 'Cost breakdown (deprecated; use payg-breakdown)'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a summary   -d 'Billing summary (deprecated; use overview)'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a balance   -d 'Account balance and recharge'
 
 complete -c ${cli} -n '${helperPrefix}_seen_path billing balance; and not ${helperPrefix}_seen_path billing balance summary; and not ${helperPrefix}_seen_path billing balance recharge; and not ${helperPrefix}_seen_path billing balance recharge-history' -a summary -d 'Available balance'
 complete -c ${cli} -n '${helperPrefix}_seen_path billing balance; and not ${helperPrefix}_seen_path billing balance summary; and not ${helperPrefix}_seen_path billing balance recharge; and not ${helperPrefix}_seen_path billing balance recharge-history' -a recharge -d 'Create recharge order'
@@ -1284,19 +1472,41 @@ complete -c ${cli} -n '${helperPrefix}_seen_path billing balance recharge-histor
 complete -c ${cli} -n '${helperPrefix}_seen_path billing balance recharge-history' -l page-size -d 'Page size'
 complete -c ${cli} -n '${helperPrefix}_seen_path billing balance recharge-history' -l format -d 'Output format' -a 'table json text'
 
-complete -c ${cli} -n '__fish_seen_subcommand_from billing limit'     -l format -d 'Output format' -a 'table json text'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l group-by     -d 'Group by' -a 'model api-key'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l granularity  -d 'Granularity' -a 'day month'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l from -d 'Start date'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l to -d 'End date'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l period -d 'Period preset' -a 'today yesterday week month last-month quarter year'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l charge-type -d 'Charge type' -a 'all postpaid prepaid'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l top -d 'Top N rows'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing breakdown' -l format -d 'Output format' -a 'table json text'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing summary'   -l from -d 'Start cycle'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing summary'   -l to -d 'End cycle'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing summary'   -l charge-type -d 'Charge type' -a 'all postpaid prepaid'
-complete -c ${cli} -n '__fish_seen_subcommand_from billing summary'   -l format -d 'Output format' -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing limit'     -l format -d 'Output format' -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l group-by     -d 'Group by' -a 'model api-key'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l granularity  -d 'Granularity' -a 'day month'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l from -d 'Start date'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l to -d 'End date'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l period -d 'Period preset' -a 'today yesterday week month last-month quarter year'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l charge-type -d 'Charge type' -a 'all payg subscription'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l top -d 'Top N rows'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing breakdown' -l format -d 'Output format' -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing summary'   -l from -d 'Start cycle'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing summary'   -l to -d 'End cycle'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing summary'   -l charge-type -d 'Charge type' -a 'all payg subscription'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing summary'   -l format -d 'Output format' -a 'table json text'
+
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a overview -d 'Overview'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a total-due -d 'Total Due'
+complete -c ${cli} -n '__fish_seen_subcommand_from billing; and not __fish_seen_subcommand_from overview total-due payg-breakdown limit breakdown summary balance' -a payg-breakdown -d 'Payg Breakdown'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing overview' -l from -d 'Start cycle' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing overview' -l to -d 'End cycle' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing overview' -l charge-type -d 'Charge type' -r -a 'all payg subscription'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing overview' -l format -d 'Output format' -r -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing total-due' -l format -d 'Output format' -r -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l granularity -d 'Granularity' -r -a 'day month'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l list-filter-values -d 'List account filter values' -r -a 'service model api-key production-step fee-type'
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l from -d 'Start date' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l to -d 'End date' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l service -d 'Service code' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l model -d 'Model ID' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l api-key-id -d 'API key ID' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l workspace-id -d 'Workspace ID' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l fee-type -d 'Fee type' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l production-step -d 'Production step code' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l page -d 'Page number' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l page-size -d 'Page size' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path billing payg-breakdown' -l format -d 'Output format' -r -a 'table json text'
 
 # ── subscription subcommands ─────────────────────────────────────────────────
 complete -c ${cli} -n '__fish_seen_subcommand_from subscription; and not __fish_seen_subcommand_from status orders tokenplan' -f
@@ -1304,20 +1514,20 @@ complete -c ${cli} -n '__fish_seen_subcommand_from subscription; and not __fish_
 complete -c ${cli} -n '__fish_seen_subcommand_from subscription; and not __fish_seen_subcommand_from status orders tokenplan' -a orders    -d 'List orders'
 complete -c ${cli} -n '__fish_seen_subcommand_from subscription; and not __fish_seen_subcommand_from status orders tokenplan' -a tokenplan -d 'Token Plan details'
 
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription status' -l plan -d 'Filter by plan' -a 'token'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription status' -l format -d 'Output format' -a 'table json text'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l from -d 'Start date'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l to -d 'End date'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l type -d 'Order type' -a 'purchase renew upgrade'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l page -d 'Page number'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l page-size -d 'Page size'
-complete -c ${cli} -n '__fish_seen_subcommand_from subscription orders' -l format -d 'Output format' -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription status' -l plan -d 'Filter by plan' -a 'token'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription status' -l format -d 'Output format' -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l from -d 'Start date'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l to -d 'End date'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l type -d 'Order type' -a 'purchase renew upgrade refund'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l page -d 'Page number'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l page-size -d 'Page size'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l format -d 'Output format' -a 'table json text'
 
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats' -f
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats' -a list -d 'List Token Plan prices and availability for your account.'
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats' -a purchase -d 'Purchase an Individual or Team Token Plan.'
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats' -a status -d 'Individual and team subscription status'
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats' -a seats  -d 'List seat instances'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -f
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -a list -d 'List Token Plan prices and availability for your account.'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -a purchase -d 'Purchase an Individual or Team Token Plan.'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -a status -d 'Individual and team subscription status'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -a seats  -d 'List seat instances'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan purchase' -a '${TOKEN_PLAN_PURCHASE_TYPES.join(' ')}'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan purchase' -l billing-cycle -d 'Required billing cycle (quarterly for Individual only)' -a 'monthly quarterly yearly'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan purchase' -l channel -d 'Required payment channel' -a '${getChannelsForScope(SCOPE_TOKENPLAN_PURCHASE).join(' ')}'
@@ -1331,10 +1541,28 @@ complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan list' -l
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan list' -l billing-cycle -d 'Billing cycle (quarterly for Individual only; default monthly)' -a 'monthly quarterly yearly'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan list' -l format -d 'Output format' -a 'table json text'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan status' -l format -d 'Output format' -a 'table json text'
-complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l spec-type -d 'Seat spec' -a 'standard pro max'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l seat-type -d 'Seat type' -a 'standard pro max'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l status -d 'Seat status' -a 'active expired refunded all'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l page -d 'Page number'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l page-size -d 'Page size'
 complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l format -d 'Output format' -a 'table json text'
+
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan; and not ${helperPrefix}_seen_path subscription tokenplan list; and not ${helperPrefix}_seen_path subscription tokenplan purchase; and not ${helperPrefix}_seen_path subscription tokenplan status; and not ${helperPrefix}_seen_path subscription tokenplan seats; and not ${helperPrefix}_seen_path subscription tokenplan addons; and not ${helperPrefix}_seen_path subscription tokenplan payment-result' -a addons -d 'Addons'
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons; and not ${helperPrefix}_addon_seen_path subscription tokenplan addons list' -f
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons; and not ${helperPrefix}_addon_seen_path subscription tokenplan addons list' -a list -d 'List addon packs'
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l edition -d 'Required edition' -r -a 'individual team'
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l addon-id -d 'Addon ID' -r
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l status -d 'Addon status' -r -a '(${helperPrefix}_addon_statuses)'
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l page -d 'Page number' -r
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l page-size -d 'Page size' -r
+complete -c ${cli} -n '${helperPrefix}_addon_seen_path subscription tokenplan addons list' -l format -d 'Output format' -r -a 'table json text'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l order-id -d 'Order ID' -r
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l detail -d 'Include order detail'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription orders' -l payment-status -d 'Payment status' -r -a 'paid unpaid canceled'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan list' -l include-models -d 'Include supported models'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan status' -l edition -d 'Edition to display' -r -a 'all individual team'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l assignment -d 'Assignment' -r -a 'assigned unassigned'
+complete -c ${cli} -n '${helperPrefix}_seen_path subscription tokenplan seats' -l member-id -d 'Member ID' -r
 
 # ── workspace subcommands ────────────────────────────────────────────────────
 complete -c ${cli} -n '__fish_seen_subcommand_from workspace; and not __fish_seen_subcommand_from list limit' -f

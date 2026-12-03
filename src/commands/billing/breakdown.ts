@@ -18,7 +18,10 @@ import {
 import { handleError, CliError } from '../../utils/errors.js';
 import { normalizeToFullDate, resolveDateRange } from '../../utils/date.js';
 import { EXIT_CODES } from '../../utils/exit-codes.js';
+import { integerOption } from '../../utils/integer-option.js';
 import { createServices } from '../../services/index.js';
+import { billingBreakdownNote } from './deprecation.js';
+import { addHelpSection, setLongDescription } from '../../utils/commander-helpers.js';
 import {
   defaultCurrentMonthCycle,
   defaultMonthRange,
@@ -30,24 +33,25 @@ import {
 export function registerBillingBreakdownCommand(parent: Command): void {
   const breakdown = parent
     .command('breakdown')
-    .description('Break down consumption by model / api-key')
-    .option('--granularity <g>', 'Granularity: day | month', 'month')
+    .description('Consumption breakdown (deprecated; use billing payg-breakdown)')
+    .option('--granularity <g>', 'Aggregation granularity (default: month)', 'month')
     .addOption(
-      new Option('--group-by <dim>', 'Grouping dimension: model | api-key')
+      new Option('--group-by <dim>', 'Group by model or API Key (default: model)')
         .choices(['model', 'api-key'])
         .default('model'),
     )
-    .option('--from <date>', 'Start date (YYYY-MM-DD or YYYY-MM)')
-    .option('--to <date>', 'End date (YYYY-MM-DD or YYYY-MM)')
-    .option('--period <preset>', 'Period preset (month, last-month, week, ...)')
+    .option('--from <date>', 'Start date, inclusive (YYYY-MM-DD / YYYY-MM)')
+    .option('--to <date>', 'End date, inclusive (YYYY-MM-DD / YYYY-MM)')
+    .option('--period <preset>', 'Date preset or month (YYYY-MM)')
     .addOption(
-      new Option('--charge-type <type>', 'Charge type filter: all (default), subscription, payg')
+      new Option('--charge-type <type>', 'Filter by charge type (default: all)')
         .choices(['all', 'subscription', 'payg'])
         .default('all'),
     )
-    .option('--top <n>', 'Top N rows (1-20, default: 10)', (v) => parseInt(v, 10), 10)
-    .option('--format <fmt>', 'Output format: table, json, text (default: auto)');
-
+    .option('--top <n>', 'Top N rows (1-20, default: 10)', '10')
+    .option('--format <fmt>', 'Output format (default: auto)');
+  setLongDescription(breakdown, 'Break down consumption by model or API key.');
+  addHelpSection(breakdown, 'Note', [billingBreakdownNote()]);
   breakdown.action(billingBreakdownAction(breakdown));
 }
 
@@ -56,27 +60,35 @@ export function billingBreakdownAction(cmd: Command) {
     const config = getEffectiveConfig();
     const format = resolveFormatFromCommand(this ?? cmd, config);
 
-    const rawTop = options.top as number;
-    if (typeof rawTop === 'number' && (rawTop < 1 || rawTop > 20)) {
-      handleError(
-        new CliError({
-          code: 'INVALID_ARGUMENT',
-          message: `Invalid --top "${rawTop}": must be between 1 and 20.`,
-          exitCode: EXIT_CODES.INVALID_ARGUMENT,
-        }),
-        format,
-      );
-      return;
-    }
-
     let groupBy: ReturnType<typeof parseGroupBy>;
     let chargeType: ReturnType<typeof parseChargeType>;
     let granularity: ReturnType<typeof parseGranularity>;
-    const top: number = typeof rawTop === 'number' && Number.isFinite(rawTop) ? rawTop : 10;
+    let top: number;
     try {
+      top = integerOption(options.top, '--top', 10, 20);
       groupBy = parseGroupBy(options.groupBy);
       chargeType = parseChargeType(options.chargeType);
       granularity = parseGranularity(options.granularity, 'month');
+      for (const flag of ['from', 'to'] as const) {
+        const value = options[flag];
+        if (value === undefined) continue;
+        const day =
+          typeof value === 'string' && value.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(value);
+        const month =
+          typeof value === 'string' && value.length === 7 && /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+        const fullDate = day ? value : month ? `${value}-01` : '';
+        const parsed = Date.parse(`${fullDate}T00:00:00Z`);
+        if (
+          (!day && !(month && granularity === 'month')) ||
+          !Number.isFinite(parsed) ||
+          new Date(parsed).toISOString().slice(0, 10) !== fullDate
+        )
+          throw new CliError({
+            code: 'INVALID_ARGUMENT',
+            message: `Invalid date format. --${flag} must be a valid ${granularity === 'month' ? 'YYYY-MM or YYYY-MM-DD' : 'YYYY-MM-DD'} date.`,
+            exitCode: 4,
+          });
+      }
     } catch (err) {
       handleError(err, format);
       return;
@@ -84,8 +96,11 @@ export function billingBreakdownAction(cmd: Command) {
 
     let from: string;
     let to: string;
-    if (options.from || options.to || options.period) {
-      if (typeof options.period === 'string' && !isValidPeriod(options.period)) {
+    if (options.from !== undefined || options.to !== undefined || options.period !== undefined) {
+      if (
+        options.period !== undefined &&
+        (typeof options.period !== 'string' || !isValidPeriod(options.period))
+      ) {
         handleError(
           new CliError({
             code: 'INVALID_ARGUMENT',
@@ -183,17 +198,35 @@ export function billingBreakdownAction(cmd: Command) {
 
     const fromDate = new Date(from);
     const toDate = new Date(to);
+    if (from > to) {
+      handleError(
+        new CliError({
+          code: 'INVALID_ARGUMENT',
+          message: '--from must not be later than --to.',
+          exitCode: 4,
+        }),
+        format,
+      );
+      return;
+    }
     if (granularity === 'month') {
       const monthDiff =
         (toDate.getFullYear() - fromDate.getFullYear()) * 12 +
         (toDate.getMonth() - fromDate.getMonth());
       if (monthDiff > 12) {
-        handleError(new Error('Time range cannot exceed 12 months.'), format);
+        handleError(
+          new CliError({
+            code: 'INVALID_ARGUMENT',
+            message: 'Time range cannot exceed 12 months.',
+            exitCode: EXIT_CODES.INVALID_ARGUMENT,
+          }),
+          format,
+        );
         return;
       }
     } else {
       const diffMs = toDate.getTime() - fromDate.getTime();
-      const diffDays = diffMs / (1000 * 60 * 60 * 24);
+      const diffDays = diffMs / (1000 * 60 * 60 * 24) + 1;
       if (diffDays > 31) {
         handleError(
           new CliError({
@@ -229,7 +262,7 @@ export function billingBreakdownAction(cmd: Command) {
         );
 
         if (format === 'json') {
-          outputJSON(periodsData);
+          outputJSON({ ...periodsData, note: billingBreakdownNote() });
           return;
         }
 
@@ -254,7 +287,7 @@ export function billingBreakdownAction(cmd: Command) {
         );
 
         if (format === 'json') {
-          outputJSON(data);
+          outputJSON({ ...data, note: billingBreakdownNote() });
           return;
         }
 
@@ -265,6 +298,7 @@ export function billingBreakdownAction(cmd: Command) {
           await renderBillingBreakdownInk(vm);
         }
       }
+      console.error(`Note: ${billingBreakdownNote()}`);
     } catch (error) {
       handleError(error, format);
     }
@@ -318,5 +352,5 @@ const VALID_PERIOD_PRESETS = new Set([
 
 function isValidPeriod(period: string): boolean {
   if (VALID_PERIOD_PRESETS.has(period)) return true;
-  return /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
+  return period.length === 7 && /^\d{4}-(0[1-9]|1[0-2])$/.test(period);
 }

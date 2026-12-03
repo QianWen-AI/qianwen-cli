@@ -38,6 +38,18 @@ export interface TokenPlan {
 export interface PayAsYouGo {
   models: PayAsYouGoModel[];
   total: { cost: number; currency: string };
+  services?: PayAsYouGoService[];
+  line_item_total?: { cost: number; currency: string };
+  total_source?: 'settlement' | 'line_items';
+  collectionCompleteness?: 'complete';
+}
+
+export interface PayAsYouGoService {
+  service_id: string;
+  service_name: string;
+  usage: Record<string, number>;
+  cost: number;
+  currency: string;
 }
 
 export interface PayAsYouGoModel {

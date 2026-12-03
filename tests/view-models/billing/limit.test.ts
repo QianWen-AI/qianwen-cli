@@ -40,10 +40,11 @@ describe('buildBillingLimitViewModel', () => {
     expect(vm.fields[0].value).toBe('paused');
   });
 
-  it('reads the currency symbol from the view context', () => {
+  it('keeps the exact decimal amount separate from currency', () => {
     const vm = buildBillingLimitViewModel(makeLimit(), { ...ctx, currency: 'CNY' });
     const limitField = vm.fields.find((f) => f.label === 'Limit');
-    expect(limitField?.value).toContain('¥');
+    expect(limitField?.value).toBe('500');
+    expect(vm.currency).toBe('CNY');
   });
 
   it('limitAmount null → em-dash', () => {

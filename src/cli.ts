@@ -5,7 +5,8 @@ import { Command, type CommanderError, type Help } from 'commander';
 import { VERSION } from './version.js';
 import { site } from './site.js';
 import { theme } from './ui/theme.js';
-import { padEndVisible, visibleWidth, wrapText } from './ui/textWrap.js';
+import { visibleWidth } from './ui/textWrap.js';
+import { formatHelpEntry, formatHelpParagraph, resolveHelpWidth } from './ui/help.js';
 import { isReplMode, formatCmd } from './utils/runtime-mode.js';
 
 // Command groups (alphabetical by feature directory)
@@ -40,6 +41,7 @@ import {
   getCommandErrorSupplement,
   setCommandHelpMetadata,
   styleHelpSectionTitle,
+  usesCompactHelp,
 } from './utils/commander-helpers.js';
 import { isHelpInvocation } from './utils/cli-help.js';
 import {
@@ -52,49 +54,6 @@ import { getPluginsManifestPath, getPluginsDir } from './config/paths.js';
 // ---------------------------------------------------------------------------
 // Custom help formatter for the layered help layout
 // ---------------------------------------------------------------------------
-
-const HELP_DESCRIPTION_GAP = 4;
-const MAX_HELP_WIDTH = 80;
-const HELP_RIGHT_MARGIN = 1;
-
-/** Resolve a help width that cannot cross the current terminal's right edge. */
-function resolveHelpWidth(helper: Help): number {
-  const requestedWidth = helper.helpWidth;
-  const configuredWidth =
-    typeof requestedWidth === 'number' && Number.isFinite(requestedWidth) && requestedWidth > 0
-      ? Math.min(Math.floor(requestedWidth), MAX_HELP_WIDTH)
-      : MAX_HELP_WIDTH;
-  const terminalWidth = process.stdout.columns;
-  if (!Number.isFinite(terminalWidth) || terminalWidth <= HELP_RIGHT_MARGIN) {
-    return configuredWidth;
-  }
-  return Math.max(1, Math.min(configuredWidth, Math.floor(terminalWidth) - HELP_RIGHT_MARGIN));
-}
-
-/** Wrap free-form help text while keeping every physical line inside the help indent. */
-function formatHelpParagraph(text: string, leadingIndent: string, helpWidth: number): string[] {
-  const contentWidth = Math.max(1, helpWidth - visibleWidth(leadingIndent));
-  return wrapText(text, contentWidth).map((line) => (line ? `${leadingIndent}${line}` : ''));
-}
-
-/** Format a help-list entry and align every wrapped line with its description column. */
-function formatHelpEntry(
-  name: string,
-  nameWidth: number,
-  description: string,
-  leadingIndent: string,
-  helpWidth: number,
-  styleName: (value: string) => string = (value) => value,
-): string[] {
-  const paddedName = padEndVisible(name, nameWidth + HELP_DESCRIPTION_GAP);
-  const firstLinePrefix = `${leadingIndent}${styleName(paddedName)}`;
-  const descriptionColumn = visibleWidth(leadingIndent) + visibleWidth(paddedName);
-  const descriptionLines = wrapText(description, Math.max(1, helpWidth - descriptionColumn));
-
-  return descriptionLines.map((line, index) =>
-    index === 0 ? `${firstLinePrefix}${line}` : `${' '.repeat(descriptionColumn)}${line}`,
-  );
-}
 
 // Section titles are styled in any interactive terminal. Richer group/name
 // styling remains REPL-only, and redirected output stays free of escape codes.
@@ -184,7 +143,17 @@ function formatHelp(cmd: Command, helper: Help): string {
     lines.push(`${indent}${styleSectionTitle('Arguments:')}`);
     const maxArgLen = Math.max(...describedArgs.map((a) => visibleWidth(a.name())));
     for (const a of describedArgs) {
-      lines.push(...formatHelpEntry(a.name(), maxArgLen, a.description, `${indent}  `, helpWidth));
+      lines.push(
+        ...formatHelpEntry(
+          a.name(),
+          maxArgLen,
+          a.description,
+          `${indent}  `,
+          helpWidth,
+          undefined,
+          usesCompactHelp(cmd),
+        ),
+      );
     }
     lines.push('');
   }
@@ -224,6 +193,7 @@ function formatHelp(cmd: Command, helper: Help): string {
               `${indent}    `,
               helpWidth,
               styleCommandName,
+              usesCompactHelp(sub),
             ),
           );
         }
@@ -239,6 +209,7 @@ function formatHelp(cmd: Command, helper: Help): string {
             `${indent}  `,
             helpWidth,
             styleCommandName,
+            usesCompactHelp(sub),
           ),
         );
       }
@@ -266,7 +237,17 @@ function formatHelp(cmd: Command, helper: Help): string {
   }
   const maxOptLen = Math.max(...flagEntries.map((f) => visibleWidth(f.flags)));
   for (const f of flagEntries) {
-    lines.push(...formatHelpEntry(f.flags, maxOptLen, f.desc, `${indent}  `, helpWidth));
+    lines.push(
+      ...formatHelpEntry(
+        f.flags,
+        maxOptLen,
+        f.desc,
+        `${indent}  `,
+        helpWidth,
+        undefined,
+        usesCompactHelp(cmd),
+      ),
+    );
   }
   lines.push('');
 
@@ -430,8 +411,6 @@ function applyHelpFlagGuard(program: Command): void {
 // ---------------------------------------------------------------------------
 // Command registration
 // ---------------------------------------------------------------------------
-
-// Auth commands are now imported from src/commands/auth/index.ts
 
 function registerModelsCommands(program: Command): void {
   // Delegate to real implementation

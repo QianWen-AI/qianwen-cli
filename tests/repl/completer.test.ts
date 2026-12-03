@@ -450,6 +450,57 @@ describe('hidden agent options', () => {
 });
 
 describe('Token Plan seat spec completion', () => {
+  it('shows the new filters and keeps the deprecated flag out of suggestions', () => {
+    const flags = tabCompleter('subscription tokenplan seats --')[0];
+    expect(flags).toEqual(
+      expect.arrayContaining(['--seat-type', '--status', '--assignment', '--member-id']),
+    );
+    expect(flags).not.toContain('--spec-type');
+    expect(tabCompleter('subscription tokenplan seats --seat-type ')[0]).toEqual([
+      'standard',
+      'pro',
+      'max',
+    ]);
+  });
+  it('completes seats status choices without changing addon or Usage status values', () => {
+    // Seat status completion uses the seat-specific choices.
+    expect(tabCompleter('subscription tokenplan seats --status ')[0]).toEqual([
+      'active',
+      'expired',
+      'refunded',
+      'all',
+    ]);
+    expect(tabCompleter('subscription tokenplan seats --status re')).toEqual([['refunded'], 're']);
+    expect(getGhostSuffix('subscription tokenplan seats --status ref')).toBe('unded');
+    expect(
+      tabCompleter('subscription tokenplan addons list --edition individual --status ')[0],
+    ).toEqual(['active', 'all']);
+    expect(tabCompleter('usage logs --status ')[0]).toEqual(['0', '2xx', '4xx', '5xx']);
+  });
+  it('completes new billing and order contracts without changing Usage suggestions', () => {
+    // Supported commands first, so the deprecated pair is not what users reach for.
+    expect(tabCompleter('billing ')[0]).toEqual([
+      'overview',
+      'total-due',
+      'payg-breakdown',
+      'limit',
+      'balance',
+      'breakdown',
+      'summary',
+      '--help',
+    ]);
+    expect(tabCompleter('billing payg-breakdown --granularity ')[0]).toEqual(['month', 'day']);
+    expect(COMMAND_FLAGS['billing payg-breakdown']).toContain('--production-step');
+    expect(tabCompleter('billing payg-breakdown --list-f')[0]).toEqual(['--list-filter-values']);
+    expect(COMMAND_FLAGS['billing payg-breakdown']).not.toContain('--detail');
+    expect(COMMAND_FLAGS['billing payg-breakdown']).not.toContain('--group-by');
+    expect(tabCompleter('subscription orders --payment-status ')[0]).toEqual([
+      'paid',
+      'unpaid',
+      'canceled',
+    ]);
+    expect(COMMAND_FLAGS['usage logs']).not.toContain('--detail');
+  });
   it('offers standard, pro and max after --spec-type', () => {
     expect(tabCompleter('subscription tokenplan seats --spec-type ')).toEqual([
       ['standard', 'pro', 'max'],
@@ -562,5 +613,28 @@ describe('tabCompleter — yunqi 三级补全', () => {
     for (const resource of SUBCOMMANDS['yunqi list']) {
       expect(COMMAND_FLAGS[`yunqi list ${resource}`]).toBeDefined();
     }
+  });
+});
+
+it('omits the retired subscription category flag', () => {
+  expect(COMMAND_FLAGS['subscription orders']).not.toContain('--subscription-name');
+});
+
+describe('refund order value completion', () => {
+  it('exposes the refund filter code', () => {
+    expect(tabCompleter('subscription orders --type ref')[0]).toContain('refund');
+  });
+});
+
+describe('PAYG filter discovery completion', () => {
+  it('exposes all five dimensions', () => {
+    expect(COMMAND_FLAGS['billing payg-breakdown']).toContain('--list-filter-values');
+    expect(tabCompleter('billing payg-breakdown --list-filter-values ')[0]).toEqual([
+      'service',
+      'model',
+      'api-key',
+      'production-step',
+      'fee-type',
+    ]);
   });
 });

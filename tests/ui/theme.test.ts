@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
+import stripAnsi from 'strip-ansi';
 import { buildProgressBar, progressColor } from '../../src/ui/theme.js';
 
 describe('buildProgressBar', () => {
-  const stripAnsi = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, '');
-
   it('builds bar with default width (10)', () => {
     const bar = buildProgressBar(100);
     expect(stripAnsi(bar)).toBe('██████████');

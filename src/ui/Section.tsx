@@ -1,7 +1,7 @@
 import React from 'react';
 import { Box, Text } from 'ink';
 import { theme, colors } from './theme.js';
-import { visibleWidth, truncateByDisplayWidth } from './textWrap.js';
+import { visibleWidth, truncateByDisplayWidth, wrapText } from './textWrap.js';
 import { useTerminalSize } from './useTerminalSize.js';
 
 export interface SectionProps {
@@ -9,8 +9,11 @@ export interface SectionProps {
   subtitle?: string; // e.g., "Pro · ¥50/mo"
   children: React.ReactNode;
   footer?: string; // e.g., "5 models with free tier"
+  /** Keep an opted-in static summary complete at narrow widths. */
+  wrapFooter?: boolean;
   paddingLeft?: number;
   borderStyle?: 'single' | 'double';
+  titleDivider?: string;
   /**
    * Cap the section's display width and truncate title/footer to fit.
    * Only interactive full-screen consumers pass this (wrapped lines break
@@ -34,14 +37,16 @@ export function Section({
   subtitle,
   children,
   footer,
+  wrapFooter = false,
   paddingLeft = 2,
   borderStyle = 'single',
+  titleDivider,
   maxWidth,
 }: SectionProps) {
   const { columns } = useTerminalSize();
   const effectiveColumns = maxWidth != null ? Math.min(columns, maxWidth) : columns;
   const sectionWidth = effectiveColumns - paddingLeft;
-  const border = borderStyle === 'double' ? '═' : '─';
+  const border = titleDivider ?? (borderStyle === 'double' ? '═' : '─');
 
   const rawTitle = subtitle ? `${title}  ${theme.symbols.dot}  ${subtitle}` : title;
   // Reserve one column for the mandatory trailing dash so the line never wraps.
@@ -50,7 +55,7 @@ export function Section({
   const titleLen = visibleWidth(titlePart);
   const dashesAfter = Math.max(0, sectionWidth - titleLen);
   const footerText =
-    footer != null && maxWidth != null
+    footer != null && maxWidth != null && !wrapFooter
       ? truncateByDisplayWidth(footer, Math.max(1, sectionWidth))
       : footer;
 
@@ -80,10 +85,14 @@ export function Section({
 
       {/* Footer text */}
       {footer && (
-        <Box>
-          <Text color={colors.muted} wrap="truncate-end">
-            {footerText}
-          </Text>
+        <Box flexDirection="column">
+          {(wrapFooter ? wrapText(footer!, Math.max(1, sectionWidth)) : [footerText]).map(
+            (line, index) => (
+              <Text key={index} color={colors.muted} wrap="truncate-end">
+                {line}
+              </Text>
+            ),
+          )}
         </Box>
       )}
     </Box>

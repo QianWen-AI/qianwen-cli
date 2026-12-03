@@ -799,7 +799,11 @@ describe('createTokenPlanPurchaseInteraction text output ownership', () => {
   it('table prompt accepts a combined choice/return chunk and payment renders its summary', async () => {
     renderInteractiveMock.mockImplementationOnce(async (element) => {
       const prompt = render(element);
-      const promptStdin = prompt.stdin as unknown as Record<string, unknown> & NodeJS.EventEmitter;
+      const promptStdin = prompt.stdin as typeof prompt.stdin & {
+        ref?: () => void;
+        unref?: () => void;
+        read?: () => string | null;
+      };
       if (typeof promptStdin.ref !== 'function') promptStdin.ref = () => {};
       if (typeof promptStdin.unref !== 'function') promptStdin.unref = () => {};
       if (typeof promptStdin.resume !== 'function') promptStdin.resume = () => {};

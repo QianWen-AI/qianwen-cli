@@ -56,6 +56,7 @@ import {
 } from './adapters/orchestration-adapter.js';
 import type { RawApiEnvelope } from '../types/api-envelope.js';
 import { redactPaymentError } from '../utils/strings.js';
+import { BILLING_FINE_TUNE_NAME_API, BILLING_MEMORY_NAME_API } from '../types/billing-payg.js';
 
 // ────────────────────────────────────────────────────────────────────
 // Public types
@@ -152,8 +153,8 @@ export interface CallCsDataApiOptions<T> {
 export interface CallEnvelopeApiOptions {
   api: string;
   data: Record<string, unknown>;
-  /** Flat Data is limited to the two read-only Token Plan Harness APIs. */
-  dataMode?: 'reqDTO' | 'flat';
+  /** Flat is limited to Harness reads; input/request to the two billing name reads. */
+  dataMode?: 'reqDTO' | 'flat' | 'input' | 'request';
   cornerstoneParam?: Record<string, unknown>;
   /** Tenant ID for cross-workspace queries. */
   switchAgent?: number;
@@ -185,6 +186,53 @@ export interface CreateApiClientOptions {
   /** Override the default request timeout (ms). */
   timeoutMs?: number;
   csDataContext?: CsDataContext;
+}
+
+function validateBillingNameEnvelope(input: CallEnvelopeApiOptions): void {
+  const keys = Object.keys(input.data).sort().join(',');
+  if (input.dataMode === 'input') {
+    if (
+      input.api !== BILLING_FINE_TUNE_NAME_API ||
+      keys !== 'itemsPerPage,jobId,page' ||
+      typeof input.data.jobId !== 'string' ||
+      !input.data.jobId.trim() ||
+      input.data.page !== 1 ||
+      !Number.isSafeInteger(input.data.itemsPerPage) ||
+      Number(input.data.itemsPerPage) < 1 ||
+      Number(input.data.itemsPerPage) > 100
+    )
+      throw new GatewayShapeError('Invalid billing job-name input envelope');
+  } else if (
+    input.api !== BILLING_MEMORY_NAME_API ||
+    keys !== 'memoryLibraryId' ||
+    typeof input.data.memoryLibraryId !== 'string' ||
+    !input.data.memoryLibraryId.trim()
+  ) {
+    throw new GatewayShapeError('Invalid billing memory-name request envelope');
+  }
+}
+
+/** Validate new name APIs before the legacy unwrap discards their business status. */
+function validateBillingNameResponse(raw: RawApiEnvelope<unknown>): void {
+  const record = (value: unknown): Record<string, unknown> | null =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  const envelope = record(raw.data);
+  const dataV2 = record(envelope?.DataV2);
+  const business = record(dataV2 ? dataV2.data : envelope?.data);
+  if (!business) throw new GatewayShapeError('Billing name response is missing business data');
+  const success = ['success', 'Success'].every(
+    (key) => business[key] === undefined || business[key] === true,
+  );
+  const codes = ['code', 'Code'].every(
+    (key) => business[key] === undefined || business[key] === 200 || business[key] === '200',
+  );
+  if (!success || !codes || business.failed === true)
+    throw new GatewayBusinessError(
+      'BILLING_NAME_FAILURE',
+      'Billing name lookup did not confirm business success',
+    );
 }
 
 function defaultCsDataContext(): CsDataContext {
@@ -266,7 +314,9 @@ export function createApiClient(opts?: CreateApiClientOptions): ApiClient {
       if (
         input.dataMode !== undefined &&
         input.dataMode !== 'reqDTO' &&
-        input.dataMode !== 'flat'
+        input.dataMode !== 'flat' &&
+        input.dataMode !== 'input' &&
+        input.dataMode !== 'request'
       ) {
         throw new GatewayShapeError('Unsupported envelope Data mode');
       }
@@ -279,6 +329,14 @@ export function createApiClient(opts?: CreateApiClientOptions): ApiClient {
         cornerstoneParam: input.cornerstoneParam,
         switchAgent: input.switchAgent,
       });
+      if (input.dataMode === 'input' || input.dataMode === 'request') {
+        validateBillingNameEnvelope(input);
+        // These two read APIs have different inner envelopes. Keep the existing
+        // reqDTO and Harness flat builders unchanged for every other route.
+        const nameData: Record<string, unknown> = envelopePayload.data;
+        delete nameData.reqDTO;
+        nameData[input.dataMode] = { ...input.data };
+      }
 
       const adapted = buildRequest('B', {
         product: '',
@@ -315,6 +373,8 @@ export function createApiClient(opts?: CreateApiClientOptions): ApiClient {
             : parsed.code || 'Gateway business error: empty ret';
           throw new GatewayBusinessError(parsed.code || 'GatewayError', display);
         }
+        if (input.dataMode === 'input' || input.dataMode === 'request')
+          validateBillingNameResponse(raw);
         return result.data;
       } catch (error) {
         throw registerProtocolErrorContext(error, adapted.body, raw);

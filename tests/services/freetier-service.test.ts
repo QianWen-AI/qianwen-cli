@@ -17,12 +17,13 @@ import type { FqInstanceItem, FqInstanceResponse } from '../../src/types/api-mod
 // Test fixtures
 // ────────────────────────────────────────────────────────────────────
 
-function makeModel(id: string, mode: 'standard' | 'none' = 'standard'): Model {
+function makeModel(id: string, mode: 'standard' | null = 'standard'): Model {
   return {
     id,
-    name: id,
+    modality: { input: ['text'], output: ['text'] },
+    can_try: true,
     free_tier: { mode, quota: null },
-  } as Model;
+  };
 }
 
 function makeFqInstance(overrides: Partial<FqInstanceItem> = {}): FqInstanceItem {
@@ -256,7 +257,7 @@ describe('FreetierService.fetchQuotasForModels', () => {
     const cache = makeMockCachedFetcher();
     const svc = new FreetierService(apiClient, cache);
 
-    const out = await svc.fetchQuotasForModels([makeModel('m1', 'none')]);
+    const out = await svc.fetchQuotasForModels([makeModel('m1', null)]);
     expect(out).toHaveLength(1);
     expect(apiClient.callFlatApi).not.toHaveBeenCalled();
     expect(cache.getOrFetch).not.toHaveBeenCalled();
@@ -302,14 +303,14 @@ describe('FreetierService.fetchQuotasForModels', () => {
       makeModel('qwen-plus'),
       makeModel('qwen-max'),
       makeModel('qwen-other'), // not in mapping
-      makeModel('qwen-no-free', 'none'),
+      makeModel('qwen-no-free', null),
     ]);
 
     expect(out).toHaveLength(4);
     expect(out[0].free_tier.quota).toMatchObject({ remaining: 75, total: 100 });
     expect(out[1].free_tier.quota).toMatchObject({ remaining: 75, total: 100 });
     expect(out[2].free_tier.quota).toBeNull();
-    expect(out[3].free_tier.mode).toBe('none');
+    expect(out[3].free_tier.mode).toBeNull();
 
     // Memoization side-effect: peekCachedQuota should now return the quota.
     expect(svc.peekCachedQuota('tpl-A')).toMatchObject({ remaining: 75 });

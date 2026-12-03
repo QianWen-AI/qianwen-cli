@@ -2,9 +2,9 @@ node_modules/
 .pnpm-store/
 dist/
 /dist-dev/
+.build-tmp/
 /out/
 /.local-test-tmp/
-.build-tmp/
 release/
 *.tsbuildinfo
 .DS_Store

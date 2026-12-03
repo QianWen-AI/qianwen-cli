@@ -6,21 +6,9 @@ import { RechargeHistoryInk } from '../../src/ui/RechargeHistory.js';
 import { RechargeResultInk, RechargeResultPollingInk } from '../../src/ui/RechargeResult.js';
 import type {
   RechargeHistoryViewModel,
-  RechargePaymentViewModel,
   RechargeResultFinalViewModel,
 } from '../../src/view-models/billing/recharge.js';
 import { RECHARGE_FAILURE_REASON } from '../../src/view-models/billing/recharge.js';
-
-const PAYMENT_URL = 'https://pay.test.qianwenai.com/checkout/ui-test';
-const payment: RechargePaymentViewModel = {
-  type: 'recharge',
-  channel: 'alipay',
-  amount: '100.00',
-  currency: 'CNY',
-  status: 'pending',
-  rechargeOrderId: 'order-ui-test',
-  paymentUrl: PAYMENT_URL,
-};
 
 function count(text: string, value: string): number {
   return text.split(value).length - 1;
@@ -31,9 +19,7 @@ async function flushEffects(): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-// The order fields, payment link, and QR code are written as static main-screen
-// text rather than rendered by Ink; they are covered by
-// tests/ui/rechargePaymentOutput.test.ts.
+// The order fields, payment link, and QR code are written as static main-screen text.
 
 describe('RechargeResultInk', () => {
   it('shows only the waiting state while polling without exposing the polling window', () => {

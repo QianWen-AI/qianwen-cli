@@ -84,18 +84,18 @@ export function resumeSpinner(): void {
 
 /**
  * Run `fn` while showing an animated spinner on stdout.
- * Automatically skips animation in non-TTY or JSON contexts.
+ * Automatically skips animation in non-TTY, JSON or plain-text contexts.
  *
  * @param label  Text shown next to the spinner, e.g. "Fetching models"
  * @param fn     Async work to perform
- * @param format Optional resolved format — pass 'json' to suppress output
+ * @param format Optional resolved format — JSON and text suppress output
  */
 export async function withSpinner<T>(
   label: string,
   fn: () => Promise<T>,
   format?: string,
 ): Promise<T> {
-  const silent = format === 'json' || !process.stdout.isTTY;
+  const silent = format === 'json' || format === 'text' || !process.stdout.isTTY;
 
   if (silent) return fn();
 

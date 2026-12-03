@@ -8,7 +8,7 @@ import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-
 const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({
@@ -44,7 +44,7 @@ function build(program: import('commander').Command) {
       opts: Record<string, unknown>,
     ) {
       const merged: Record<string, unknown> = { ...opts };
-      let cmd: import('commander').Command | null = this;
+      let cmd: import('commander').Command | null = this.parent;
       while (cmd && merged.format === undefined) {
         const parentOpts = cmd.opts();
         if (parentOpts.format) merged.format = parentOpts.format;

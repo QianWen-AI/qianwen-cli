@@ -289,7 +289,66 @@ describe('S01 additive catalog data and lazy expansion', () => {
         remainingCredits: sameWindow ? '1500.1' : null,
         endAt: '2027-01-01T00:00:00.000Z',
       });
-      expect(result.completeness).toBe(sameWindow ? 'complete' : 'partial');
+      expect(result.completeness).toBe('complete');
+      expect(result.sections[0]!.diagnostics).toEqual([]);
+      expect(buildTokenPlanListViewModel(result).data.sections[0]!.currentPlanDetails).toEqual({
+        subscriptionId: null,
+        endAt: '2027-01-01T00:00:00.000Z',
+      });
+    },
+  );
+
+  it('allows omitted optional multi-tier reset times without diagnostics or cross-window totals', async () => {
+    const groups = ['standard', 'pro'].map((SpecType) => ({
+      SpecType,
+      SubscriptionTotalNumber: 1,
+      SubscriptionAssignedNumber: 0,
+      EquityList: [{ EquityType: 'CREDITS', TotalValue: '1000.1', SurplusValue: '0' }],
+    }));
+    const { client } = expansionClient({
+      authenticated: true,
+      teamActive: true,
+      teamSummary: { Data: { EndTime: '2027-01-01T00:00:00Z', SubscriptionGroupList: groups } },
+    });
+    const result = await new TokenPlanListService(client).getTokenPlanList({
+      authenticated: true,
+      edition: 'team',
+    });
+    expect(result.sections[0]!.currentPlanDetails).toMatchObject({
+      totalCredits: null,
+      remainingCredits: null,
+    });
+    expect(result.sections[0]!.diagnostics).toEqual([]);
+    expect(result.completeness).toBe('complete');
+  });
+
+  it.each([
+    { SubscriptionGroupList: undefined },
+    { SubscriptionGroupList: [] },
+    { SubscriptionGroupList: [{ SpecType: 'standard', EquityList: [] }] },
+    {
+      SubscriptionGroupList: [
+        { SpecType: 'standard', EquityList: [{ EquityType: 'CREDITS', TotalValue: 'bad' }] },
+      ],
+    },
+  ])(
+    'keeps missing or invalid snapshots partial with diagnostics %#',
+    async ({ SubscriptionGroupList }) => {
+      const { client } = expansionClient({
+        authenticated: true,
+        teamActive: true,
+        teamSummary: { Data: { EndTime: '2027-01-01T00:00:00Z', SubscriptionGroupList } },
+      });
+      const result = await new TokenPlanListService(client).getTokenPlanList({
+        authenticated: true,
+        edition: 'team',
+      });
+      expect(result.sections[0]!.currentPlanDetails).toMatchObject({
+        totalCredits: null,
+        remainingCredits: null,
+      });
+      expect(result.sections[0]!.diagnostics.length).toBeGreaterThan(0);
+      expect(result.completeness).toBe('partial');
     },
   );
 

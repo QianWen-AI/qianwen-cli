@@ -229,8 +229,8 @@ export interface TokenPlanStatusViewModel {
 export interface TokenPlanSeatCycle {
   startTime: string | null;
   endTime: string | null;
-  totalValue: string;
-  surplusValue: string;
+  totalValue: string | null;
+  surplusValue: string | null;
   unit: string;
 }
 
@@ -246,12 +246,29 @@ export interface TokenPlanSeatItem {
   specType: string;
   status: string;
   memberId: string;
-  assignable: boolean;
+  assignable: boolean | null;
   assignment: string;
   payMode: string;
   productType: string;
   cycle: TokenPlanSeatCycle | null;
   config: TokenPlanSeatConfig | null;
+  subscriptionId?: string | null;
+  commodityCode?: string | null;
+  edition?: 'team';
+  subscriptionTier?: string | null;
+  subscriptionStatus?: string | null;
+  subscriptionStartAt?: string | null;
+  subscriptionEndAt?: string | null;
+  remainingDays?: number | null;
+  seatId?: string | null;
+  seatStartAt?: string | null;
+  seatEndAt?: string | null;
+  seatType?: string | null;
+  seatStatus?: string | null;
+  assignmentStatus?: 'assigned' | 'unassigned' | 'unknown';
+  memberDisplayName?: string | null;
+  totalCredits?: string | null;
+  remainingCredits?: string | null;
 }
 
 export interface TokenPlanSeatsPage {
@@ -260,8 +277,14 @@ export interface TokenPlanSeatsPage {
   total: number;
 }
 
+export type TokenPlanSeatStatusFilter = 'active' | 'expired' | 'refunded' | 'all';
+
 export interface TokenPlanSeatsFilter {
   specType: string | null;
+  seatType?: string;
+  status?: TokenPlanSeatStatusFilter;
+  assignment?: 'assigned' | 'unassigned';
+  memberId?: string;
 }
 
 export interface TokenPlanSeatsResult {
@@ -269,12 +292,20 @@ export interface TokenPlanSeatsResult {
   filter: TokenPlanSeatsFilter;
   items: TokenPlanSeatItem[];
   diagnostics: SubscriptionDiagnostic[];
+  pagination?: { page: number; pageSize: number; totalCount: number; hasMore: boolean };
 }
 
 export interface ListTokenPlanSeatsParams {
   page?: number;
   pageSize?: number;
   specType?: 'standard' | 'pro' | 'max' | string;
+  seatType?: 'standard' | 'pro' | 'max' | string;
+  status?: TokenPlanSeatStatusFilter;
+  assignment?: 'assigned' | 'unassigned';
+  memberId?: string;
+  signal?: AbortSignal;
+  /** Human output preserves the existing last-page fallback in the same query. */
+  clampToLastPage?: boolean;
 }
 
 // ────────────────────────────────────────────────────────────────────
@@ -285,10 +316,14 @@ export type SeatStatusColor = 'green' | 'gray' | 'orange';
 
 export interface TokenPlanSeatsRow {
   instanceCode: string;
+  seatId: string;
   specType: string;
   status: string;
   statusColor: SeatStatusColor;
   memberIdMasked: string;
+  memberId: string;
+  seatStartAt?: string;
+  seatEndAt?: string;
   totalValue: string;
   surplusValue: string;
   assignment: string;
@@ -305,6 +340,11 @@ export interface TokenPlanSeatsFooter {
   warnings: string[];
 }
 
+export interface TokenPlanSeatsSection {
+  fields: Array<{ label: string; value: string }>;
+  rows: TokenPlanSeatsRow[];
+}
+
 export interface TokenPlanSeatsViewModel {
   format: 'tui' | 'text' | 'json';
 
@@ -316,6 +356,7 @@ export interface TokenPlanSeatsViewModel {
   // TUI/TEXT-mode fields
   header: TokenPlanSeatsHeader | undefined;
   rows: TokenPlanSeatsRow[] | undefined;
+  sections: TokenPlanSeatsSection[] | undefined;
   footer: TokenPlanSeatsFooter | undefined;
   emptyPlaceholder: string | undefined;
 

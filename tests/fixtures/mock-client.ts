@@ -3,9 +3,14 @@ import type {
   ListModelsOptions,
   UsageSummaryOptions,
   UsageBreakdownOptions,
+  UsageLogsOptions,
 } from '../../src/api/client.js';
 import type { ModelsListResponse, ModelDetail, Model } from '../../src/types/model.js';
-import type { UsageSummaryResponse, UsageBreakdownResponse } from '../../src/types/usage.js';
+import type {
+  UsageSummaryResponse,
+  UsageBreakdownResponse,
+  UsageLogsResponse,
+} from '../../src/types/usage.js';
 import type { AuthStatus, DeviceFlowPollResponse } from '../../src/types/auth.js';
 import { mockModels as mockModelsRaw } from './mock-data/models.js';
 import {
@@ -106,6 +111,10 @@ export class MockApiClient implements ApiClient {
 
   async getAuthStatus(): Promise<AuthStatus> {
     return { ...mockAuthStatus, server_verified: true };
+  }
+
+  async getUsageLogs(_options: UsageLogsOptions): Promise<UsageLogsResponse> {
+    throw new Error('Usage logs fixtures are not configured.');
   }
 
   async loginInit() {

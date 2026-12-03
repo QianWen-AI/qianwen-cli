@@ -7,7 +7,14 @@ import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-
 const holder: { client: ApiClient } = { client: makeMockApiClient() };
 
 const { renderInteractiveSpy } = vi.hoisted(() => ({
-  renderInteractiveSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderInteractiveSpy:
+    vi.fn<
+      (
+        el: import('react').ReactElement<
+          import('../../../src/ui/InteractiveTable.js').InteractiveTableProps
+        >,
+      ) => Promise<void>
+    >(),
 }));
 
 vi.mock('../../../src/api/client.js', () => ({
@@ -47,6 +54,51 @@ function buildPayg(program: import('commander').Command) {
 }
 
 describe('usage payg command (one-shot)', () => {
+  it.each(['json', 'text', 'table'])(
+    'keeps service-only Piece costs visible in %s',
+    async (format) => {
+      holder.client = makeMockApiClient({
+        getUsageSummary: async () => ({
+          period: { from: '2026-10-29', to: '2026-10-29' },
+          free_tier: [],
+          token_plan: { subscribed: false },
+          pay_as_you_go: {
+            models: [],
+            services: [
+              {
+                service_id: 'rag',
+                service_name: 'Knowledge Base (RAG)',
+                usage: { piece: 3 },
+                cost: 2,
+                currency: 'CNY',
+              },
+            ],
+            total: { cost: 2, currency: 'CNY' },
+            total_source: 'line_items',
+          },
+        }),
+      });
+      const r = await runCommand(buildPayg, ['usage', 'payg', '--format', format]);
+      expect(r.exitCode).toBeUndefined();
+      if (format === 'json') {
+        const data = JSON.parse(r.stdout).pay_as_you_go;
+        expect(data.models).toEqual([]);
+        expect(data.services[0].usage).toEqual({ piece: 3 });
+      } else if (format === 'text') {
+        expect(r.stdout).toContain('Service');
+        expect(r.stdout).toContain('Knowledge Base (RAG)');
+        expect(r.stdout).toContain('3 piece');
+        expect(r.stdout).not.toContain('No pay-as-you-go');
+      } else {
+        expect(renderInteractiveSpy).toHaveBeenCalled();
+        const props = renderInteractiveSpy.mock.calls[0]![0].props;
+        expect(props.subtitle).toContain('0 models · 1 services');
+        expect(props.initialRows![0].modelId).toBe('Service: Knowledge Base (RAG)');
+        expect(props.note).toContain('requested period');
+      }
+    },
+  );
+
   describe('JSON mode', () => {
     it('empty payg → returns pay_as_you_go object with empty models, exit 0', async () => {
       const r = await runCommand(buildPayg, ['usage', 'payg', '--format', 'json']);
@@ -189,7 +241,7 @@ describe('usage payg command (one-shot)', () => {
       expect(el.props.columns).toHaveLength(3);
       // footer with bold Total
       expect(el.props.footer).toBeTruthy();
-      expect(el.props.footer.modelId).toContain('Total');
+      expect(el.props.footer!.modelId).toContain('Total');
     });
 
     it('does NOT invoke renderInteractive for empty payg (early return path)', async () => {

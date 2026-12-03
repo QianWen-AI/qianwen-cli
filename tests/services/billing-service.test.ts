@@ -10,7 +10,6 @@ import {
   SKIP_LINE_ITEM_CATEGORIES,
 } from '../../src/services/billing-service.js';
 import { makeMockApiClient, makeMockCachedFetcher } from '../helpers/service-mocks.js';
-import type { CallFlatApiOptions } from '../../src/api/api-client.js';
 import type { ConsumeSummaryLineItem } from '../../src/types/api-models.js';
 
 // inferBillingUnit
@@ -36,9 +35,10 @@ describe('inferBillingUnit', () => {
     expect(inferBillingUnit('Per 1000 requests', '')).toBe('requests');
   });
 
-  it('defaults to tokens when nothing matches', () => {
-    expect(inferBillingUnit('', '')).toBe('tokens');
-    expect(inferBillingUnit('unknown thing', '')).toBe('tokens');
+  it('preserves unknown units without guessing tokens', () => {
+    expect(inferBillingUnit('', '')).toBe('unknown');
+    expect(inferBillingUnit('unknown thing', '')).toBe('unknown thing');
+    expect(inferBillingUnit('Piece')).toBe('piece');
   });
 });
 
@@ -107,12 +107,13 @@ describe('parseBillingItem', () => {
     expect(out?.isFree).toBe(true);
   });
 
-  it('falls back modelId through BaseModel → ModelName → Model → JobId → Other', () => {
+  it('falls back modelId through BaseModel → ModelName → Model, without treating tasks as models', () => {
     expect(parseBillingItem({ BaseModel: 'B' })?.modelId).toBe('B');
     expect(parseBillingItem({ ModelName: 'MN' })?.modelId).toBe('MN');
     expect(parseBillingItem({ Model: 'M' })?.modelId).toBe('M');
-    expect(parseBillingItem({ JobId: 'J' })?.modelId).toBe('J');
-    expect(parseBillingItem({})?.modelId).toBe('Other');
+    expect(parseBillingItem({ JobId: 'J' })?.modelId).toBe('');
+    expect(parseBillingItem({})?.modelId).toBe('');
+    expect(parseBillingItem({ BaseModel: 'DIMENSION_FILTER_NULL_VALUE' })?.modelId).toBe('');
   });
 
   it('respects costMode=minimal (RequireAmount → ListPrice, skip Amount/Cost)', () => {
@@ -205,247 +206,269 @@ describe('BillingService.getUsageLimit', () => {
   });
 });
 
-describe('BillingService.getPaygSummary', () => {
-  it('fetches consume data per month and aggregates by model', async () => {
-    const api = makeMockApiClient({
-      // The settlement call must return no cycles here, otherwise its total
-      // (a legitimate 0) would override the aggregated consume total.
-      flat: async (opts) =>
-        opts.action === 'ListSettleBillTotalSummary'
-          ? { Data: [] }
-          : {
-              Data: [
-                {
-                  ModelName: 'qwen-plus',
-                  BillingDate: '2026-06-01',
-                  BillingMonth: '2026-06',
-                  BillQuantity: 10,
-                  StepQuantityUnit: '1K tokens',
-                  BillingItemCode: 'token_number',
-                  RequireAmount: 2,
-                  LineItemCategory: 'LLM Token Consumption',
-                },
-                {
-                  ModelName: 'qwen-plus',
-                  BillingDate: '2026-06-02',
-                  BillingMonth: '2026-06',
-                  BillQuantity: 5,
-                  StepQuantityUnit: '1K tokens',
-                  BillingItemCode: 'token_number',
-                  RequireAmount: 1,
-                  LineItemCategory: 'LLM Token Consumption',
-                },
-              ],
-            },
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygSummary({ from: '2026-06-01', to: '2026-06-30' });
-
-    expect(out.models).toHaveLength(1);
-    expect(out.models[0]?.model_id).toBe('qwen-plus');
-    expect(out.models[0]?.cost).toBeCloseTo(3, 10);
-    expect(out.total.cost).toBeCloseTo(3, 10);
-    expect(out.total.currency).toBe('CNY');
+const paygBill = (id: number, extra: Record<string, unknown> = {}) => ({
+  HashKey: `bill-${id}`,
+  OtsKey: `ots-${id}`,
+  BillingDate: '2026-10-29',
+  BillingMonth: '2026-10',
+  BaseModel: 'qwen-plus',
+  ModelName: 'custom-label',
+  CommodityCode: 'sfm_inference_public_cn',
+  Currency: 'CNY',
+  BillQuantity: 1,
+  StepQuantityUnit: '1K tokens',
+  RequireAmount: '0.10',
+  ...extra,
+});
+const paygApi = (rows: Record<string, unknown>[], settlement = '0.10') =>
+  makeMockApiClient({
+    flat: async ({ action, params }) => {
+      if (action === 'LoadHumanInfo')
+        return { Success: true, Data: { SellerInfoDto: { Nbid: 'fixture-owner' } } };
+      if (action === 'ListSettleBillTotalSummary')
+        return {
+          Data: [{ BillingCycle: '202610', TotalPricePostTaxFee: settlement, Currency: 'CNY' }],
+        };
+      if (action !== 'MaasListConsumeSummary')
+        throw new Error('Unexpected chart or unrelated query');
+      const start = (Number(params?.CurrentPage) - 1) * 100;
+      const batchStart = Math.floor(start / 500) * 500;
+      return {
+        Data: rows.slice(start, start + 100),
+        TotalCount: rows.length,
+        MaxResults: 100,
+        PrimaryKeys: rows.slice(batchStart, batchStart + 500).map((row) => row.OtsKey),
+        NextBatchToken: batchStart + 500 < rows.length ? String(batchStart + 500) : '',
+      };
+    },
   });
 
-  it('skips free-tier items', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({
-        Data: [
-          {
-            ModelName: 'qwen-free',
-            BillQuantity: 99,
-            StepQuantityUnit: '1K tokens',
-            LineItemCategory: 'Free Tier Token Consumption',
-            RequireAmount: 0,
-          },
-        ],
-      }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygSummary({ from: '2026-06-01', to: '2026-06-30' });
-    expect(out.models).toHaveLength(0);
-  });
+describe('BillingService PAYG complete raw collection', () => {
+  it.each([false, true])(
+    'preserves exact source amounts in model and service aggregates and grand totals (object=%s)',
+    async (object) => {
+      const extra = object
+        ? { CommodityCode: 'sfm_ragserviceinstance_public_cn', BaseModel: 'RAG' }
+        : {};
+      const api = paygApi([
+        paygBill(1, { ...extra, RequireAmount: '123456.000000000001' }),
+        paygBill(2, { ...extra, RequireAmount: '-123456' }),
+      ]);
+      const result = await new BillingService(
+        api,
+        stubBillingAdapter,
+        makeMockCachedFetcher(),
+      ).getPaygSummary({ from: '2026-10-29', to: '2026-10-29' });
+      expect(result.total.cost).toBe(0.000000000001);
+      expect(object ? result.services?.[0].cost : result.models[0].cost).toBe(0.000000000001);
+      expect(JSON.stringify(result)).not.toContain('costAmount');
+    },
+  );
 
-  it('issues one callFlatApi per calendar month in the range plus settlement and cost-analysis calls', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({ Data: [] }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    await svc.getPaygSummary({ from: '2026-05-15', to: '2026-07-10' });
-    // splitIntoMonths gives 3 sub-ranges + 1 ListSettleBillTotalSummary + 1 MaasDescribeCostAnalysis = 5 calls
-    expect(api.callFlatApi).toHaveBeenCalledTimes(5);
-  });
+  it.each(['day', 'month', 'quarter'] as const)(
+    'preserves cross-date source precision through %s and the grand total while keeping legacy numeric output',
+    async (granularity) => {
+      const api = paygApi([
+        paygBill(1, { RequireAmount: '123456.000000000001' }),
+        paygBill(2, { BillingDate: '2026-10-30', RequireAmount: '-123456' }),
+      ]);
+      const result = await new BillingService(
+        api,
+        stubBillingAdapter,
+        makeMockCachedFetcher(),
+      ).getPaygBreakdown({ from: '2026-10-29', to: '2026-10-30', granularity });
+      expect(result.total.cost).toBe(0.000000000001);
+      expect(result.rows.every((row) => typeof row.cost === 'number')).toBe(true);
+      if (granularity !== 'day') expect(result.rows[0].cost).toBe(0.000000000001);
+      expect(JSON.stringify(result)).not.toContain('costAmount');
+    },
+  );
 
-  it('keeps a legitimate zero settlement total instead of falling back to the aggregated total', async () => {
+  it('queries the exact single day, collects 267 rows, and never uses monthly charts or settlement', async () => {
+    const rows = Array.from({ length: 267 }, (_, id) =>
+      paygBill(id, { BaseModel: `model-${id % 69}` }),
+    );
+    const api = paygApi(rows);
+    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
+    const result = await svc.getPaygSummary({ from: '2026-10-29', to: '2026-10-29' });
+    expect(result.models).toHaveLength(69);
+    expect(result.models.every((model) => model.cost > 0)).toBe(true);
+    expect(result.models.reduce((sum, model) => sum + model.usage.tokens, 0)).toBe(267000);
+    expect(result.total).toEqual({ cost: 26.7, currency: 'CNY' });
+    expect(result.total_source).toBe('line_items');
+    const calls = api.callFlatApi.mock.calls.map(([opts]) => opts);
+    expect(calls.map((opts) => opts.action)).toEqual([
+      'LoadHumanInfo',
+      ...Array(3).fill('MaasListConsumeSummary'),
+    ]);
+    expect(calls[1]?.params).toMatchObject({
+      Granularity: 'DAILY',
+      StartBillingDate: '2026-10-29',
+      EndBillingDate: '2026-10-29',
+      Nbid: 'fixture-owner',
+    });
+    expect(calls[2]?.params?.PrimaryKeys).toEqual(rows.slice(100, 200).map((row) => row.OtsKey));
+    expect(calls[3]?.params?.PrimaryKeys).toEqual(rows.slice(200).map((row) => row.OtsKey));
+    expect(calls[1]?.params).toMatchObject({ Console: true, CurrentPage: 1 });
+  });
+  it('keeps an authoritative whole-month zero settlement separate from positive line-item costs', async () => {
+    const api = paygApi([paygBill(1)], '0');
+    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
+    const result = await svc.getPaygSummary({ from: '2026-10', to: '2026-10' });
+    expect(result.total.cost).toBe(0);
+    expect(result.line_item_total?.cost).toBe(0.1);
+    expect(result.models[0]?.cost).toBe(0.1);
+    expect(result.total_source).toBe('settlement');
+    expect(api.callFlatApi.mock.calls[1]?.[0].params).toMatchObject({
+      Granularity: 'MONTHLY',
+      BillingMonth: '2026-10',
+    });
+  });
+  it('does not use an incomplete multi-month settlement to replace complete bill items', async () => {
     const api = makeMockApiClient({
-      flat: async (opts) => {
-        if (opts.action === 'ListSettleBillTotalSummary') {
-          return {
-            Data: [{ BillingCycle: '202606', TotalPricePostTaxFee: '0', Currency: 'CNY' }],
-          };
-        }
+      flat: async ({ action, params }) => {
+        if (action === 'LoadHumanInfo')
+          return { Success: true, Data: { SellerInfoDto: { Nbid: 'fixture-owner' } } };
+        if (action === 'ListSettleBillTotalSummary')
+          return { Data: [{ BillingCycle: '202610', TotalPricePostTaxFee: '0', Currency: 'CNY' }] };
         return {
           Data: [
-            {
-              ModelName: 'qwen-plus',
-              BillingDate: '2026-06-01',
-              BillingMonth: '2026-06',
-              BillQuantity: 10,
-              StepQuantityUnit: '1K tokens',
-              BillingItemCode: 'token_number',
-              RequireAmount: 2,
-              LineItemCategory: 'LLM Token Consumption',
-            },
+            paygBill(params?.BillingMonth === '2026-10' ? 1 : 2, {
+              BillingMonth: params?.BillingMonth,
+            }),
           ],
+          TotalCount: 1,
+          MaxResults: 100,
+          NextToken: '',
         };
       },
     });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygSummary({ from: '2026-06-01', to: '2026-06-30' });
-    // Fee waiver / full credit offset: settlement says 0 while raw items cost 2.
-    expect(out.total.cost).toBe(0);
-    expect(out.models[0]?.cost).toBeCloseTo(2, 10);
+    const result = await new BillingService(
+      api,
+      stubBillingAdapter,
+      makeMockCachedFetcher(),
+    ).getPaygSummary({ from: '2026-10', to: '2026-11' });
+    expect(result.total_source).toBe('line_items');
+    expect(result.total.cost).toBe(0.2);
   });
 
-  it('falls back to the aggregated total when the settlement amount is not numeric', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({
-        Data: [
-          {
-            ModelName: 'qwen-plus',
-            BillingDate: '2026-06-01',
-            BillingMonth: '2026-06',
-            BillQuantity: 10,
-            StepQuantityUnit: '1K tokens',
-            BillingItemCode: 'token_number',
-            RequireAmount: 2,
-            LineItemCategory: 'LLM Token Consumption',
-          },
-        ],
+  it('uses exact daily boundaries across months and preserves legacy older-date queries', async () => {
+    const api = paygApi([]);
+    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
+    await svc.getPaygSummary({ from: '2026-05-15', to: '2026-07-10' });
+    expect(api.callFlatApi.mock.calls[1]?.[0].params).toMatchObject({
+      Granularity: 'DAILY',
+      StartBillingDate: '2026-05-15',
+      EndBillingDate: '2026-07-10',
+    });
+  });
+  it('keeps RAG, task-only and chart sentinel costs out of models, including negative adjustments', async () => {
+    const api = paygApi([
+      paygBill(1, {
+        BaseModel: undefined,
+        ModelName: undefined,
+        JobId: 'task-fixture',
+        CommodityCode: 'sfm_ragserviceinstance_public_cn',
+        StepQuantityUnit: 'Piece',
+        RequireAmount: '2',
       }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    vi.spyOn(svc, 'getSettleBillSummary').mockResolvedValue({
-      cycles: [
-        {
-          billingCycle: '202606',
-          pretaxAmount: '2',
-          tax: '0',
-          aftertaxAmount: 'N/A',
-          settled: true,
-        },
-      ],
-      totals: { pretaxAmount: '2', tax: '0', aftertaxAmount: 'N/A' },
-      currency: 'CNY',
-      period: { from: '2026-06', to: '2026-06' },
-      chargeType: 'postpaid',
-    });
-    const out = await svc.getPaygSummary({ from: '2026-06-01', to: '2026-06-30' });
-    expect(out.total.cost).toBeCloseTo(2, 10);
-  });
-});
-
-describe('BillingService.getPaygBreakdown', () => {
-  it('returns shaped UsageBreakdownResponse with day granularity', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({
-        Data: [
-          {
-            ModelName: 'qwen-plus',
-            BillingDate: '2026-06-01',
-            BillingMonth: '2026-06',
-            BillQuantity: 10,
-            StepQuantityUnit: '1K tokens',
-            BillingItemCode: 'token_number',
-            RequireAmount: 2,
-            LineItemCategory: 'LLM Token Consumption',
-          },
-        ],
+      paygBill(2, {
+        BaseModel: 'DIMENSION_FILTER_NULL_VALUE',
+        ModelName: undefined,
+        CommodityCode: 'unknown-service',
+        StepQuantityUnit: 'Piece',
+        RequireAmount: '3',
       }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygBreakdown({
-      from: '2026-06-01',
-      to: '2026-06-01',
-      granularity: 'day',
-      modelFilter: 'qwen-plus',
-    });
-    expect(out.model_id).toBe('qwen-plus');
-    expect(out.granularity).toBe('day');
-    expect(out.period).toEqual({ from: '2026-06-01', to: '2026-06-01' });
-    expect(out.total.cost).toBeGreaterThan(0);
-  });
-
-  it('returns month granularity aggregation', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({
-        Data: [
-          {
-            ModelName: 'qwen-plus',
-            BillingDate: '2026-06-01',
-            BillingMonth: '2026-06',
-            BillQuantity: 5,
-            StepQuantityUnit: '1K tokens',
-            BillingItemCode: 'token_number',
-            RequireAmount: 1,
-            LineItemCategory: 'Token',
-          },
-          {
-            ModelName: 'qwen-plus',
-            BillingDate: '2026-06-15',
-            BillingMonth: '2026-06',
-            BillQuantity: 5,
-            StepQuantityUnit: '1K tokens',
-            BillingItemCode: 'token_number',
-            RequireAmount: 1,
-            LineItemCategory: 'Token',
-          },
-        ],
+      paygBill(3, {
+        LineItemCategory: 'Credit Adjustment',
+        BaseModel: undefined,
+        ModelName: undefined,
+        RequireAmount: '-1',
+        BillQuantity: undefined,
       }),
-    });
+    ]);
     const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygBreakdown({
-      from: '2026-06-01',
-      to: '2026-06-30',
-      granularity: 'month',
-    });
-    expect(out.granularity).toBe('month');
-    expect(out.rows.length).toBeGreaterThanOrEqual(1);
+    const result = await svc.getPaygSummary({ from: '2026-10-29', to: '2026-10-29' });
+    expect(result.models).toEqual([]);
+    expect(result.total.cost).toBe(4);
+    expect(result.services).toContainEqual(
+      expect.objectContaining({
+        service_id: 'sfm_ragserviceinstance_public_cn',
+        usage: { piece: 1 },
+        cost: 2,
+      }),
+    );
+    expect(result.services?.every((service) => !('tokens' in service.usage))).toBe(true);
+  });
+  it('does not invent a zero cost for invalid monetary values', async () => {
+    const api = paygApi([paygBill(1, { RequireAmount: 'not-an-amount' })]);
+    await expect(
+      new BillingService(api, stubBillingAdapter, makeMockCachedFetcher()).getPaygSummary({
+        from: '2026-10-29',
+        to: '2026-10-29',
+      }),
+    ).rejects.toMatchObject({ code: 'PROTOCOL_ERROR' });
+  });
+  it('rejects a returned date outside the requested day instead of showing the whole month', async () => {
+    const api = paygApi([paygBill(1, { BillingDate: '2026-10-28' })]);
+    await expect(
+      new BillingService(api, stubBillingAdapter, makeMockCachedFetcher()).getPaygSummary({
+        from: '2026-10-29',
+        to: '2026-10-29',
+      }),
+    ).rejects.toMatchObject({ code: 'PROTOCOL_ERROR' });
+  });
+  it('preserves complete daily totals through day/month/quarter breakdown and dynamic units', async () => {
+    for (const granularity of ['day', 'month', 'quarter'] as const) {
+      const api = paygApi(
+        Array.from({ length: 101 }, (_, id) =>
+          paygBill(id, { StepQuantityUnit: 'Per 1 requests', BillQuantity: 2 }),
+        ),
+      );
+      const result = await new BillingService(
+        api,
+        stubBillingAdapter,
+        makeMockCachedFetcher(),
+      ).getPaygBreakdown({
+        from: '2026-10-29',
+        to: '2026-10-29',
+        granularity,
+        modelFilter: 'qwen-plus',
+      });
+      expect(result.total.cost).toBe(10.1);
+      expect(result.total.usage).toEqual({ requests: 202 });
+      expect(result.rows[0]?.usage).toEqual({ requests: 202 });
+      expect(api.callFlatApi.mock.calls[1]?.[0].params?.BaseModels).toEqual(['qwen-plus']);
+    }
+  });
+  it('filters verified dual-zero rows after full collection while retaining zero-usage charges', async () => {
+    const api = paygApi([
+      paygBill(1, { BaseModel: 'zero', BillQuantity: 0, RequireAmount: '0' }),
+      paygBill(2, { BaseModel: 'charged', BillQuantity: 0, RequireAmount: '1' }),
+      paygBill(3, { BaseModel: 'unknown-usage', BillQuantity: undefined, RequireAmount: '0' }),
+    ]);
+    const result = await new BillingService(
+      api,
+      stubBillingAdapter,
+      makeMockCachedFetcher(),
+    ).getPaygSummary({ from: '2026-10-29', to: '2026-10-29' });
+    expect(result.models.map((model) => model.model_id)).toEqual(['charged', 'unknown-usage']);
+    expect(result.models[1]?.usage).toEqual({});
+    expect(result.total.cost).toBe(1);
   });
 
-  it('normalizes YYYY-MM range to YYYY-MM-DD before calling API', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({ Data: [] }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getPaygBreakdown({
-      from: '2026-05',
-      to: '2026-05',
-      granularity: 'day',
-    });
-    expect(api.callFlatApi).toHaveBeenCalledTimes(1);
-    const callParams = api.callFlatApi.mock.calls[0]?.[0]?.params as {
-      StartBillingDate: string;
-      EndBillingDate: string;
-    };
-    expect(callParams.StartBillingDate).toBe('2026-05-01');
-    expect(callParams.EndBillingDate).toBe('2026-05-31');
-    expect(out.period).toEqual({ from: '2026-05-01', to: '2026-05-31' });
-  });
-
-  it('getPaygSummary normalizes YYYY-MM inputs and uses MONTHLY granularity', async () => {
-    const api = makeMockApiClient({
-      flat: async () => ({ Data: [] }),
-    });
-    const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    await svc.getPaygSummary({ from: '2026-04', to: '2026-04' });
-    const callParams = api.callFlatApi.mock.calls[0]?.[0]?.params as {
-      BillingMonth: string;
-      Granularity: string;
-    };
-    expect(callParams.Granularity).toBe('MONTHLY');
-    expect(callParams.BillingMonth).toBe('2026-04');
+  it('filters free rows only after verifying the complete source count', async () => {
+    const api = paygApi([
+      paygBill(1, { LineItemCategory: 'Free Tier Token Consumption', RequireAmount: '0' }),
+    ]);
+    const result = await new BillingService(
+      api,
+      stubBillingAdapter,
+      makeMockCachedFetcher(),
+    ).getPaygSummary({ from: '2026-10-29', to: '2026-10-29' });
+    expect(result.models).toEqual([]);
+    expect(result.total.cost).toBe(0);
+    expect(result.collectionCompleteness).toBe('complete');
   });
 });
 
@@ -492,6 +515,7 @@ describe('BillingService.getConsumeBreakdown', () => {
       to: '2026-06-30',
       chargeType: 'all',
       top: 10,
+      granularity: 'month',
     });
     expect(out.groupBy).toBe('api-key');
   });
@@ -680,6 +704,7 @@ describe('BillingService.getSettleBillSummary', () => {
     const out = await svc.getSettleBillSummary({
       from: '2026-06',
       to: '2026-06',
+      chargeType: 'all',
     });
     expect(out.period).toEqual({ from: '2026-06', to: '2026-06' });
     expect(out.currency).toBeDefined();
@@ -696,7 +721,11 @@ describe('BillingService.getSettleBillSummary', () => {
       }),
     });
     const svc = new BillingService(api, stubBillingAdapter, makeMockCachedFetcher());
-    const out = await svc.getSettleBillSummary({ from: '2026-01', to: '2026-06' });
+    const out = await svc.getSettleBillSummary({
+      from: '2026-01',
+      to: '2026-06',
+      chargeType: 'all',
+    });
 
     // Continuous month coverage: Jan..Jun = 6 rows, in order.
     expect(out.cycles.map((c) => c.billingCycle)).toEqual([

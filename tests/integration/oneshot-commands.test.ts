@@ -61,7 +61,7 @@ vi.mock('../../src/config/manager.js', async (importOriginal) => {
       value: defaults[key] ?? '',
       source: 'default' as const,
     }),
-    getConfigEntries: (opts?: any) =>
+    getConfigEntries: () =>
       Object.entries(defaults).map(([key, value]) => ({
         key,
         value,
@@ -128,7 +128,7 @@ describe('oneshot commands (integration)', () => {
       expect(result.stdout).toContain('Auth');
       expect(result.stdout).toContain('All critical checks passed');
       // Should NOT contain ANSI escape codes
-      expect(result.stdout).not.toMatch(/\x1b\[/);
+      expect(result.stdout).not.toContain('\u001b[');
     });
   });
 

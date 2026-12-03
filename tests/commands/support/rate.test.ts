@@ -113,7 +113,7 @@ function buildSupportRate(program: import('commander').Command) {
   ) {
     // Walk up parent chain so --format passed at any level is honored.
     const merged: Record<string, unknown> = { ...opts };
-    let cmd: import('commander').Command | null = this;
+    let cmd: import('commander').Command | null = this.parent;
     while (cmd && merged.format === undefined) {
       const parentOpts = cmd.opts();
       if (parentOpts.format) merged.format = parentOpts.format;
@@ -137,7 +137,9 @@ afterEach(() => {
 
 describe('support rate — non-interactive submission', () => {
   it('submits rating with --rating flag (no comment, no tags)', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -180,7 +182,9 @@ describe('support rate — non-interactive submission', () => {
   });
 
   it('forwards --comment value to rateTicket', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -210,7 +214,9 @@ describe('support rate — non-interactive submission', () => {
   });
 
   it('propagates the full metadata snapshot returned by getAssessmentCard', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -248,7 +254,9 @@ describe('support rate — non-interactive submission', () => {
 
 describe('support rate — output formats', () => {
   it('emits a complete JSON payload with all contract fields', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -317,7 +325,9 @@ describe('support rate — output formats', () => {
 
 describe('support rate — parameter validation', () => {
   it('rejects --rating below 0 with INVALID_ARGUMENT', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(0));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(0),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -343,7 +353,9 @@ describe('support rate — parameter validation', () => {
   });
 
   it('rejects --rating above 2 with INVALID_ARGUMENT', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -371,7 +383,9 @@ describe('support rate — parameter validation', () => {
   it('rejects non-TTY environments when --rating is omitted', async () => {
     setTTY(false, true);
 
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -397,7 +411,9 @@ describe('support rate — parameter validation', () => {
 
 describe('support rate — eligibility guard (GetAssessmentCard)', () => {
   it('proceeds when getAssessmentCard reports editable=true', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     const cardSpy = vi.fn(async () => makeCard());
     holder.services = makeMockServices({
       supportService: {
@@ -423,7 +439,9 @@ describe('support rate — eligibility guard (GetAssessmentCard)', () => {
   });
 
   it('rejects rating when getAssessmentCard reports editable=false', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail({ status: 'dealing' }),
@@ -450,7 +468,9 @@ describe('support rate — eligibility guard (GetAssessmentCard)', () => {
   });
 
   it('forwards getAssessmentCard failures through handleError', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),
@@ -543,7 +563,9 @@ describe('support rate — error routing', () => {
 
 describe('support rate — comment boundary', () => {
   it('truncates --comment longer than 500 characters and emits a warning', async () => {
-    const rateSpy = vi.fn(async () => makeRateResponse(2));
+    const rateSpy = vi.fn<ServiceContainer['supportService']['rateTicket']>(async () =>
+      makeRateResponse(2),
+    );
     holder.services = makeMockServices({
       supportService: {
         getTicket: async () => makeTicketDetail(),

@@ -250,6 +250,8 @@ export interface RenderInteractiveOptions {
    * installed there).
    */
   protectStaticContent?: boolean;
+  /** Re-anchor responsive tables after the terminal reflows the previous frame. */
+  repaintOnResize?: boolean;
 }
 
 /**
@@ -270,6 +272,7 @@ export async function renderInteractive(
     trailingNewline = false,
     protectStaticContent = false,
     inputMode = 'default',
+    repaintOnResize = false,
   } = options;
   const restoreState = captureStdinState();
   let restoreInputListeners: (() => void) | undefined;
@@ -312,6 +315,8 @@ export async function renderInteractive(
   // height makes Ink's 2J/3J full repaint the resize-stable rendering path.
   const installFilter = useAltScreen || (protectStaticContent && !useAltScreen);
   let restoreWrite: (() => void) | null = null;
+  let restoreCanvasResize: (() => void) | undefined;
+  let canvasRepaintPending = false;
   let enteredScreen = false;
   let capturedError: unknown = null;
   try {
@@ -320,6 +325,13 @@ export async function renderInteractive(
     if (useAltScreen) {
       enteredScreen = true;
       process.stdout.write(ENTER_ALT_SCREEN);
+      if (repaintOnResize) {
+        const onResize = () => {
+          canvasRepaintPending = true;
+        };
+        process.stdout.on('resize', onResize);
+        restoreCanvasResize = () => process.stdout.off('resize', onResize);
+      }
     }
     if (installFilter) {
       const originalWrite = process.stdout.write;
@@ -344,6 +356,13 @@ export async function renderInteractive(
           if (typeof encodingOrCb === 'function') encodingOrCb(null);
           else if (typeof cb === 'function') cb(null);
           return true;
+        }
+        // Reflow changes the old frame's physical rows. Ink still erases its
+        // previous logical height, so anchor the next fresh frame at the top
+        // and erase only the alternate canvas, preserving main scrollback.
+        if (canvasRepaintPending && typeof data === 'string' && data.includes('\n')) {
+          boundWrite('\x1b[H\x1b[0J');
+          canvasRepaintPending = false;
         }
         return typeof encodingOrCb === 'function'
           ? boundWrite(data, encodingOrCb)
@@ -394,6 +413,7 @@ export async function renderInteractive(
     // Uninstall the \x1b[3J filter before any teardown writes so it can never
     // leak past the session (exceptions included).
     attemptTerminalCleanup(() => restoreWrite?.());
+    attemptTerminalCleanup(() => restoreCanvasResize?.());
     if (enteredScreen) {
       attemptTerminalCleanup(() => process.stdout.write(EXIT_ALT_SCREEN));
       // Land the shell prompt on a fresh line after the alt-screen restores the

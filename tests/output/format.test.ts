@@ -1,12 +1,58 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   resolveFormat,
   resolveFormatFromCommand,
   resolveExplicitFormat,
+  formatResponsiveTextTable,
 } from '../../src/output/format.js';
 import { Command } from 'commander';
+import { CONFIG_DEFAULTS } from '../../src/config/schema.js';
+
+describe('responsive plain tables', () => {
+  it('keeps columns on wide terminals and all values in narrow Item records', () => {
+    const headers = ['Seat ID', 'Member', 'Credits'];
+    const rows = [
+      ['full-seat-0123456789', '完整成员名称', '9007199254740993.000000000001'],
+      ['second-seat', '张三', '0'],
+    ];
+    const wide = formatResponsiveTextTable(headers, rows, 240);
+    expect(wide).not.toContain('Item 1');
+    expect(wide).toContain(rows[0][2]);
+    const narrow = formatResponsiveTextTable(headers, rows, 20);
+    expect(narrow).toContain('Item 1');
+    expect(narrow).toContain('Item 2');
+    expect(narrow.replace(/\s/g, '')).toContain(rows[0][0]);
+    expect(narrow.replace(/\s/g, '')).toContain(rows[0][2]);
+    expect(narrow).toContain('Credits: 0');
+    expect(narrow).not.toContain('\u001b[');
+  });
+});
 
 describe('resolveFormat', () => {
+  it.each(['', ' ', 'json\n', ' json', 'JSON'])(
+    'rejects explicit invalid format %j instead of inheriting defaults',
+    (value) => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+      const exit = vi.spyOn(process, 'exit').mockImplementation(() => {
+        throw new Error('__exit__');
+      });
+      try {
+        const root = new Command().option('--format <fmt>');
+        root.setOptionValue('format', 'json');
+        const command = root.command('child').option('--format <fmt>');
+        command.setOptionValue('format', value);
+        expect(resolveExplicitFormat(command)).toBe(value);
+        expect(() =>
+          resolveFormatFromCommand(command, { ...CONFIG_DEFAULTS, 'output.format': 'text' }),
+        ).toThrow('__exit__');
+        expect(exit).toHaveBeenCalledWith(1);
+        expect(JSON.parse(String(stderr.mock.calls[0][0])).error.code).toBe('INVALID_FORMAT');
+      } finally {
+        stderr.mockRestore();
+        exit.mockRestore();
+      }
+    },
+  );
   it('uses explicit flag when provided', () => {
     expect(resolveFormat('json', 'auto')).toBe('json');
     expect(resolveFormat('table', 'auto')).toBe('table');

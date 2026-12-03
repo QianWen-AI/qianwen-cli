@@ -211,10 +211,26 @@ function PayAsYouGoSection({ data }: { data: NonNullable<UsageSummaryViewModel['
   return (
     <Section
       title="Pay-as-you-go"
-      subtitle={`${data.totalCount} models  ${theme.symbols.dot}  ${data.period}`}
+      subtitle={`${data.totalCount} models${data.serviceRows?.length ? ` · ${data.serviceRows.length} services` : ''}  ${theme.symbols.dot}  ${data.period}`}
       footer={footer}
     >
-      <Table columns={columns} data={visibleRows} footer={tableFooter} paddingLeft={0} />
+      {visibleRows.length > 0 ? (
+        <Table
+          columns={columns}
+          data={visibleRows}
+          footer={data.serviceRows?.length ? undefined : tableFooter}
+          paddingLeft={0}
+        />
+      ) : null}
+      {data.serviceRows?.length ? (
+        <Table
+          columns={[{ key: 'modelId', header: 'Service' }, ...columns.slice(1)]}
+          data={data.serviceRows.map((row) => ({ ...row }))}
+          footer={tableFooter}
+          paddingLeft={0}
+        />
+      ) : null}
+      {data.note ? <Text dimColor>{data.note}</Text> : null}
     </Section>
   );
 }

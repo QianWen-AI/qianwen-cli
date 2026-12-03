@@ -1,4 +1,5 @@
 import React from 'react';
+import { ShanghaiTimeNote } from './CommercialDisplay.js';
 import { Box, Text } from 'ink';
 import { Section } from './Section.js';
 import { renderWithInk } from './render.js';
@@ -74,6 +75,7 @@ export function TokenPlanListInk({ vm }: { vm: TokenPlanListViewModel }) {
           </Section>
         </Box>
       ))}
+      <ShanghaiTimeNote />
     </Section>
   );
 }

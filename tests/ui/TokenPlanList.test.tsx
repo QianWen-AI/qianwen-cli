@@ -4,6 +4,7 @@ import { render } from 'ink-testing-library';
 import { Box } from 'ink';
 import { TokenPlanListInk, renderTokenPlanListInk } from '../../src/ui/TokenPlanList.js';
 import * as inkRenderer from '../../src/ui/render.js';
+import * as paginatedRenderer from '../../src/ui/paginated-table.js';
 import { TokenPlanDetailTables } from '../../src/ui/TokenPlanDetailTables.js';
 import { buildTokenPlanListViewModel } from '../../src/view-models/subscription/tokenplan-list.js';
 import { stripAnsi, visibleWidth } from '../../src/ui/textWrap.js';
@@ -16,7 +17,145 @@ vi.mock('../../src/ui/useTerminalSize.js', () => ({
   useTerminalSize: () => terminal,
 }));
 
+async function withStaticTTY(columns: number, run: () => Promise<void>): Promise<void> {
+  const descriptors = [
+    { stream: process.stdin, key: 'isTTY' },
+    ...['isTTY', 'columns', 'rows'].map((key) => ({ stream: process.stdout, key })),
+  ].map(({ stream, key }) => ({
+    stream,
+    key,
+    descriptor: Object.getOwnPropertyDescriptor(stream, key),
+  }));
+  const previousTerminal = { ...terminal };
+  Object.defineProperty(process.stdin, 'isTTY', { value: true, configurable: true });
+  Object.defineProperties(process.stdout, {
+    isTTY: { value: true, configurable: true },
+    columns: { value: columns, configurable: true },
+    rows: { value: 8, configurable: true },
+  });
+  terminal.columns = columns;
+  terminal.rows = 8;
+  try {
+    await run();
+  } finally {
+    for (const { stream, key, descriptor } of descriptors) {
+      if (descriptor) Object.defineProperty(stream, key, descriptor);
+      else Reflect.deleteProperty(stream, key);
+    }
+    Object.assign(terminal, previousTerminal);
+  }
+}
+
+function populatedCatalog(modelCount: number): TokenPlanListResult {
+  return {
+    authenticated: true,
+    edition: 'all',
+    billingCycle: 'monthly',
+    completeness: 'complete',
+    sections: (['individual', 'team'] as const).map((edition) => ({
+      edition,
+      billingCycleSupported: true,
+      subscriptionStatus: 'not_subscribed',
+      currentPlan: null,
+      currentBillingCycle: null,
+      subscriptionUrl: null,
+      diagnostics: [],
+      rows: [
+        {
+          type: edition === 'individual' ? 'token_plan_individual_pro' : 'token_plan_team',
+          specCode: edition === 'individual' ? 'pro' : 'standard',
+          seatType: edition === 'individual' ? null : 'standard',
+          name: edition === 'individual' ? 'Pro' : 'Standard Seat',
+          price: '80',
+          currency: 'CNY',
+          inventory: true,
+          monthlyCredits: '1000',
+          status: 'purchasable',
+        },
+      ],
+      plans: [
+        {
+          ...(edition === 'individual'
+            ? { tier: 'pro' as const }
+            : { seatType: 'standard' as const }),
+          billingTerm: 'monthly',
+          listPrice: '100',
+          promoPrice: '80',
+          currency: 'CNY',
+          quotaWindows: [{ windowType: 'monthly', totalCredits: '1000' }],
+          supportedModels: Array.from({ length: modelCount }, (_, index) => ({
+            modelId: `qwen-${edition}-${String(index + 1).padStart(2, '0')}`,
+            modelBrand: 'Qwen',
+            modelName: `Fixture ${edition} model ${index + 1}`,
+            capabilities: ['TG', 'Reasoning'],
+          })),
+        },
+      ],
+    })),
+  };
+}
+
 describe('Token Plan static tables', () => {
+  it.each([60, 120].flatMap((columns) => [1, 24].map((modelCount) => ({ columns, modelCount }))))(
+    'prints the populated catalog once and returns without keys at $columns columns ($modelCount models per edition)',
+    async ({ columns, modelCount }) => {
+      await withStaticTTY(columns, async () => {
+        const source = populatedCatalog(modelCount);
+        const before = structuredClone(source);
+        const vm = buildTokenPlanListViewModel(source);
+        // Stop a regressed pager from waiting for input; the static renderer stays real.
+        const pager = vi.spyOn(paginatedRenderer, 'renderTableSections').mockResolvedValue(true);
+        const interactive = vi
+          .spyOn(inkRenderer, 'renderInteractive')
+          .mockRejectedValue(new Error('Static catalogs must not start an interactive renderer'));
+        const renderer = vi.spyOn(inkRenderer, 'renderWithInk');
+        const stdout = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+        const resizeListeners = process.stdout.listeners('resize');
+        try {
+          await renderTokenPlanListInk(vm);
+          expect(pager).not.toHaveBeenCalled();
+          expect(interactive).not.toHaveBeenCalled();
+          expect(renderer).toHaveBeenCalledTimes(1);
+          const raw = stdout.mock.calls.map(([chunk]) => String(chunk)).join('');
+          const output = stripAnsi(raw);
+          for (const mode of ['', 0, 1, 2, 3]) expect(raw).not.toContain(`\u001b[${mode}J`);
+          for (const screen of [47, 1047, 1049])
+            for (const suffix of ['h', 'l'])
+              expect(raw).not.toContain(`\u001b[?${screen}${suffix}`);
+          for (const title of ['TOKEN PLAN CATALOG', 'INDIVIDUAL TOKEN PLANS', 'TEAM TOKEN PLANS'])
+            expect(output.split(title)).toHaveLength(2);
+          expect(output).toContain('purchasable');
+          for (const section of source.sections)
+            for (const model of section.plans![0]!.supportedModels!)
+              expect(output.split(model.modelId)).toHaveLength(2);
+          expect(output.split('\n').length).toBeGreaterThan(terminal.rows);
+          expect(
+            output
+              .split('\n')
+              .map((line) => line.trim())
+              .filter((line) => line.startsWith('qianwen subscription tokenplan purchase ')),
+          ).toEqual([
+            'qianwen subscription tokenplan purchase <individual-token-plan-type> --channel alipay --billing-cycle <cycle> --no-auto-renew',
+            'qianwen subscription tokenplan purchase token_plan_team --channel alipay --billing-cycle <cycle> --standard-seat-count <n> --no-auto-renew',
+          ]);
+          expect(output).not.toContain('\\\n');
+          expect(output).not.toContain('…');
+          expect(process.stdout.listeners('resize')).toEqual(resizeListeners);
+          const writes = stdout.mock.calls.length;
+          process.stdout.emit('resize');
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          expect(stdout).toHaveBeenCalledTimes(writes);
+          expect(source).toEqual(before);
+        } finally {
+          pager.mockRestore();
+          interactive.mockRestore();
+          renderer.mockRestore();
+          stdout.mockRestore();
+        }
+      });
+    },
+  );
+
   it.each([60, 120])(
     'keeps one blank line before copyable guidance after a %s-column table',
     async (columns) => {
@@ -35,7 +174,9 @@ describe('Token Plan static tables', () => {
         expect(renderer).toHaveBeenCalledWith(expect.anything(), { trailingNewline: false });
         const output = stripAnsi(stdout.mock.calls.map(([chunk]) => String(chunk)).join(''));
         expect(output).toContain('TOKEN PLAN CATALOG');
-        expect(output).toContain(`BILLING CYCLE ${vm.billingCycleLabel}\n\n${vm.note}`);
+        expect(output).toContain(
+          `BILLING CYCLE ${vm.billingCycleLabel}\n\nNote: Times: Asia/Shanghai (UTC+8).\n\n${vm.note}`,
+        );
         expect(output).not.toContain('\n\n\n');
         expect(
           output
@@ -179,7 +320,7 @@ describe('Token Plan static tables', () => {
           expect(output).not.toContain('…');
         }
         expect(table.split('\n').every((line) => visibleWidth(line) <= columns)).toBe(true);
-        expect(text).not.toMatch(/\x1b/);
+        expect(text).not.toContain('\u001b');
         expect(vm.data).toEqual(before);
         expect(result).toEqual(before);
       } finally {
@@ -243,7 +384,9 @@ describe('Token Plan static tables', () => {
           expect(models).not.toContain('Note: Widen the terminal');
         } else {
           expect(models).toContain(`MODEL NAME: ${modelId}`);
-          expect(models).toContain('Note: Widen the terminal to view this section as a table.');
+          expect(models.replace(/\s+/g, ' ')).toContain(
+            'Note: Widen the terminal and rerun the command to view this section as a table.',
+          );
         }
         expect(output.split('\n').every((line) => visibleWidth(line) <= columns)).toBe(true);
         expect(output).not.toContain('…');

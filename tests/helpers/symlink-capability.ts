@@ -43,7 +43,7 @@ export function canCreateSymlinks(): boolean {
       throw cleanupError;
     }
   }
-  if (failure !== undefined) throw failure;
+  if (result === undefined) throw failure;
   cached = result;
   return cached;
 }
