@@ -229,7 +229,11 @@ describe('TokenPlanPurchaseService quote progress', () => {
     '%s notifies once before a quote failure',
     async (mode) => {
       const onQuoteStart = vi.fn();
-      const error = new CliError({ code: 'TOKENPLAN_TIMEOUT', message: 'Quote timed out.' });
+      const error = new CliError({
+        code: 'TOKENPLAN_TIMEOUT',
+        message: 'Quote timed out.',
+        exitCode: 3,
+      });
       mockGetQuote.mockImplementationOnce(async () => {
         expect(onQuoteStart).toHaveBeenCalledTimes(1);
         throw error;
@@ -257,7 +261,11 @@ describe('TokenPlanPurchaseService quote progress', () => {
     async (mode) => {
       const onQuoteStart = vi.fn();
       mockCheckAccount.mockRejectedValueOnce(
-        new CliError({ code: 'TOKENPLAN_UNPAID_ORDER', message: 'An unpaid order exists.' }),
+        new CliError({
+          code: 'TOKENPLAN_UNPAID_ORDER',
+          message: 'An unpaid order exists.',
+          exitCode: 1,
+        }),
       );
       const service = new TokenPlanPurchaseService({} as never);
 

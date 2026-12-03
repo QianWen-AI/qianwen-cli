@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   buildEnvelopePayload,
   buildFlatEnvelopePayload,
@@ -217,7 +217,7 @@ describe('flat Harness envelopes', () => {
   it('reads catalog and granted benefits through DataV2 while sharing one catalog request', async () => {
     const calls: RequestOptions[] = [];
     const base: BaseClient = {
-      request: vi.fn(async <T>(options: RequestOptions): Promise<T> => {
+      request: async <T>(options: RequestOptions): Promise<T> => {
         calls.push(options);
         const request = JSON.parse(options.body ?? '{}');
         if (request.params.Api === API_TOKENPLAN_TOOL_CATALOG) {
@@ -250,7 +250,7 @@ describe('flat Harness envelopes', () => {
             },
           },
         } as T;
-      }),
+      },
     };
     const reader = createTokenPlanBenefitsReader(createApiClient({ baseClient: base }));
     const [catalog, allowances] = await Promise.all([
@@ -306,10 +306,10 @@ describe('flat Harness envelopes', () => {
   it('routes flat mode through the existing authenticated transport and forwards cancellation', async () => {
     const calls: RequestOptions[] = [];
     const base: BaseClient = {
-      request: vi.fn(async <T>(options: RequestOptions): Promise<T> => {
+      request: async <T>(options: RequestOptions): Promise<T> => {
         calls.push(options);
         return catalogResponse() as T;
-      }),
+      },
     };
     const client = createApiClient({ baseClient: base });
     const controller = new AbortController();

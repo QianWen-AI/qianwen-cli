@@ -34,10 +34,8 @@ export type PartialServiceContainer = {
  * `ServiceContainer` key by hand, and `yunqiService` was silently omitted when
  * the yunqi feature landed — so `makeMockServices({ yunqiService })` dropped
  * the override and handed back `undefined`. A list that must be kept in sync
- * with the interface will drift, and a type-level exhaustiveness guard cannot
- * catch it here because tsconfig excludes `tests/`, so `tsc --noEmit` never
- * checks this file. Deriving the container from the overrides leaves nothing
- * to keep in sync.
+ * with the interface will drift. Deriving the container from the overrides
+ * leaves nothing to keep in sync.
  *
  * An unstubbed service is therefore absent, and reaching it fails immediately
  * with a TypeError naming the service — the same loud failure the previous

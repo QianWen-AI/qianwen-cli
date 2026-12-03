@@ -42,6 +42,7 @@ import {
 } from '../types/api-routes.js';
 import { findTokenPlanIndividualTierBySpecCode } from '../types/tokenplan-tiers.js';
 import { DecimalAmount } from '../utils/decimal-amount.js';
+import { hasConsistentCreditUnits } from '../utils/tokenplan-credit-units.js';
 
 const API_PRODUCT_BSS = 'BssOpenAPI-V3';
 
@@ -623,9 +624,7 @@ export function parseTeamCreditValues(
     : [];
   const right = rights.length === 1 ? rights[0] : null;
   // The Credits marker defines the default unit; every explicit unit must agree.
-  const supportedUnit = [right?.Unit, right?.UnitName, group.Unit, group.UnitName].every(
-    (unit) => unit == null || (typeof unit === 'string' && unit.trim().toLowerCase() === 'credits'),
-  );
+  const supportedUnit = hasConsistentCreditUnits(right, group);
   const totalCredits = supportedUnit ? statusCreditDecimal(right?.TotalValue) : null;
   let remainingCredits = supportedUnit ? statusCreditDecimal(right?.SurplusValue) : null;
   if (

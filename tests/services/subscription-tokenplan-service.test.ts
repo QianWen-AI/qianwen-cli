@@ -39,8 +39,8 @@ function statusApi(active = false) {
     flat: async (opts) => {
       if (opts.action === 'DescribeFrInstances')
         return { TotalCount: 0, PageSize: 100, CurrentPage: 1, Data: [] };
-      if (opts.action === 'GetSubscriptionDetail')
-        return { Success: true, Code: 'Success', Data: { TotalCount: 0, SubscriptionList: [] } };
+      if (opts.action === 'GetSubscriptionSeatDetails')
+        return { Success: true, Data: { Total: 0, Items: [], PageNo: 1, PageSize: 100 } };
       if (opts.action === 'CheckTokenPlanAutoRenewal')
         return { Success: true, Code: 'Success', Data: { AutoRenewal: 0 } };
       if (opts.action === 'QueryAvailableInstances')
@@ -71,7 +71,7 @@ describe('SubscriptionTokenPlanService.getTokenPlanStatus edition isolation', ()
     expect(result.diagnostics).toEqual([]);
   });
 
-  it('requests only team APIs, preserves the old seat collection, and does not query organizations', async () => {
+  it('requests only team APIs, preserves the current seat collection, and does not query organizations', async () => {
     const api = statusApi();
     const result = await new SubscriptionTokenPlanService(api).getTokenPlanStatus({
       edition: 'team',
@@ -83,8 +83,8 @@ describe('SubscriptionTokenPlanService.getTokenPlanStatus edition isolation', ()
     expect(result.team?.seatDetails?.items).toEqual([]);
     expect(result.team?.seatSummaries).toEqual([]);
     const actions = api.callFlatApi.mock.calls.map(([opts]) => opts.action);
-    expect(actions).toContain('GetSubscriptionDetail');
-    expect(actions).not.toContain('GetSubscriptionSeatDetails');
+    expect(actions).toContain('GetSubscriptionSeatDetails');
+    expect(actions).not.toContain('GetSubscriptionDetail');
     expect(actions).not.toContain('UacGetAccountDetail');
     expect(actions).not.toContain('QuerySubscription');
     expect(api.callFlatApi).toHaveBeenCalledWith(

@@ -13,7 +13,7 @@ export interface UsageLimit {
   status: UsageLimitStatus;
   limitAmount: string | null;
   currency: string;
-  alertThreshold: string;
+  alertThreshold: string | null;
 }
 
 // ────────────────────────────────────────────────────────────────────

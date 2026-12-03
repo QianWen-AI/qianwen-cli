@@ -1,5 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Command } from 'commander';
+import { render } from 'ink';
+import { PassThrough } from 'node:stream';
+import { stripVTControlCharacters } from 'node:util';
 import { runCommand } from '../../helpers/run-command.js';
 import { makeMockServices } from '../../helpers/service-container-mock.js';
 import {
@@ -7,14 +10,22 @@ import {
   tokenPlanStatusWithDetails,
   tokenPlanStatusWithoutSubscriptions,
 } from '../../helpers/tokenplan-status.js';
-import { resolveTokenPlanSeatAssignments } from '../../../src/services/tokenplan-seat-details.js';
+import {
+  loadTokenPlanSeats,
+  resolveTokenPlanSeatAssignments,
+} from '../../../src/services/tokenplan-seat-details.js';
+import { makeMockApiClient } from '../../helpers/service-mocks.js';
 import { formatSubscriptionStatusJson } from '../../../src/view-models/subscription/shared.js';
 import { interruptActiveCommand } from '../../../src/utils/command-interrupt.js';
 import type { ServiceContainer } from '../../../src/services/index.js';
 import type { SubscriptionStatusResult } from '../../../src/types/subscription.js';
+import type { InteractiveTableProps } from '../../../src/ui/InteractiveTable.js';
+import { CliError } from '../../../src/utils/errors.js';
+import { visibleWidth } from '../../../src/ui/textWrap.js';
 import type {
   ListTokenPlanSeatsParams,
   TokenPlanSeatsResult,
+  TokenPlanStatusOptions,
   TokenPlanStatusResult,
 } from '../../../src/types/tokenplan-subscription.js';
 import {
@@ -27,7 +38,7 @@ const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { ensureAuthenticatedSpy, renderWithInkSpy } = vi.hoisted(() => ({
   ensureAuthenticatedSpy: vi.fn(() => ({})),
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({
@@ -272,6 +283,54 @@ describe('subscription status command', () => {
     expect(r.exitCode).toBeUndefined();
     expect(renderWithInkSpy).toHaveBeenCalledTimes(1);
   });
+
+  it.each([60, 120])(
+    'fits personal overview details and preserves indentation within %s columns in text output',
+    async (columns) => {
+      const original = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
+      Object.defineProperty(process.stdout, 'columns', { value: columns, configurable: true });
+      try {
+        const source = tokenPlanStatusWithDetails();
+        source.individual!.subscriptionId = 'subs-standard-0123456789abcdef0123456789';
+        holder.services = makeMockServices({
+          subscriptionService: {
+            getStatus: async () => ({
+              data: { ...sampleResult.data!, individual: source.individual, team: source.team },
+              diagnostics: [],
+            }),
+          },
+        });
+        const result = await runCommand(build, ['subscription', 'status', '--format', 'text']);
+        expect(result.exitCode).toBeUndefined();
+        const personal = result.stdout.slice(
+          result.stdout.indexOf('Individual'),
+          result.stdout.indexOf('    Team'),
+        );
+        expect(personal).toContain('INDIVIDUAL CREDIT WINDOWS');
+        expect(personal).toContain('PERSONAL HARNESS ALLOWANCES');
+        expect(personal).toContain(source.individual!.subscriptionId);
+        expect(personal).toContain('REMAINING (%)');
+        expect(personal.match(/90%/g)).toHaveLength(7);
+        for (const tool of source.individual!.harnessAllowances!)
+          expect(personal).toContain(tool.toolName);
+        expect(personal.split('\n').every((line) => visibleWidth(line) <= columns)).toBe(true);
+        const details = personal.slice(personal.indexOf('      INDIVIDUAL CREDIT WINDOWS'));
+        expect(
+          details
+            .split('\n')
+            .filter((line) => line.trim())
+            .every((line) => /^ {6}\S/.test(line)),
+        ).toBe(true);
+        expect(personal).not.toContain('…');
+        expect(personal).not.toMatch(/TOTAL CREDITS|REMAINING CREDITS/);
+        expect(personal).not.toContain(String.fromCharCode(27));
+        if (columns === 60) expect(details).toContain('Item 1');
+      } finally {
+        if (original) Object.defineProperty(process.stdout, 'columns', original);
+        else Reflect.deleteProperty(process.stdout, 'columns');
+      }
+    },
+  );
 
   it.each(['text', 'table'])(
     'requests personal details and matches the dedicated Individual display in %s',
@@ -520,11 +579,7 @@ describe('subscription tokenplan status command', () => {
   it('REPL interruption cancels just the current request and restores the interrupt handler', async () => {
     holder.services = makeMockServices({
       subscriptionTokenPlanService: {
-        getTokenPlanStatus: async (
-          options: Parameters<
-            ServiceContainer['subscriptionTokenPlanService']['getTokenPlanStatus']
-          >[0],
-        ) => {
+        getTokenPlanStatus: async (options: TokenPlanStatusOptions = {}) => {
           expect(interruptActiveCommand()).toBe(true);
           options?.signal?.throwIfAborted();
           throw new Error('must not reach');
@@ -1136,16 +1191,307 @@ describe('subscription tokenplan status command', () => {
 });
 
 describe('subscription tokenplan seats spec filter', () => {
+  it.each([false, true])(
+    'preserves seat filters across interactive pages and cleans up after failures (failure=%s)',
+    async (failed) => {
+      const stdin = Object.getOwnPropertyDescriptor(process.stdin, 'isTTY');
+      const stdout = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+      Object.defineProperty(process.stdin, 'isTTY', { configurable: true, value: true });
+      Object.defineProperty(process.stdout, 'isTTY', { configurable: true, value: true });
+      const query = vi.fn(
+        async (params: ListTokenPlanSeatsParams): Promise<TokenPlanSeatsResult> => {
+          if (failed && params.page === 2)
+            throw new CliError({
+              code: 'NETWORK_ERROR',
+              message: 'Seat query unavailable.',
+              exitCode: 3,
+            });
+          return {
+            page: { current: params.page ?? 1, size: 1, total: 2 },
+            filter: {
+              specType: 'pro',
+              status: 'active',
+              assignment: 'assigned',
+              memberId: 'member-1',
+            },
+            items: [
+              {
+                instanceCode: `full-instance-${params.page}`,
+                seatId: `full-seat-${params.page}`,
+                specType: 'pro',
+                status: 'NORMAL',
+                memberId: 'member-1',
+                assignment: 'Assigned',
+                assignable: false,
+                payMode: 'PrePaid',
+                productType: 'sfm_tokenplanteams_dp_cn',
+                cycle: null,
+                config: null,
+                totalCredits: '1000.000000000001',
+                remainingCredits: '0',
+              },
+            ],
+            diagnostics: [],
+          };
+        },
+      );
+      holder.services = makeMockServices({
+        subscriptionTokenPlanService: { listTokenPlanSeats: query },
+      });
+      renderWithInkSpy.mockImplementationOnce(async (element) => {
+        const props = element.props as InteractiveTableProps;
+        const firstPage = props.renderPageLines?.(props.initialRows ?? [], 120)?.join('\n') ?? '';
+        expect(firstPage).toContain('full-instance-1');
+        expect(firstPage).not.toContain('SEAT RECORD ID');
+        expect(firstPage).not.toContain('full-seat-1');
+        try {
+          const rows = await props.loadPage(2);
+          expect(rows[0]).toMatchObject({ '0': 'full-instance-2', '1': 'Pro' });
+          expect(Object.values(rows[0])).not.toContain('full-seat-2');
+          for (const columns of [60, 200]) {
+            const lines = props.renderPageLines?.(rows, columns)?.join('\n') ?? '';
+            expect(lines).toContain('full-instance-2');
+            expect(lines).not.toContain('SEAT RECORD ID');
+            expect(lines).not.toContain('full-seat-2');
+            expect(lines).toContain('1,000.000000000001');
+          }
+        } catch (error) {
+          props.onLoadError?.(error);
+        }
+      });
+      const listeners = process.listenerCount('SIGINT');
+      try {
+        const output = await runCommand(buildTokenPlan, [
+          'subscription',
+          'tokenplan',
+          'seats',
+          '--seat-type',
+          'pro',
+          '--status',
+          'active',
+          '--assignment',
+          'assigned',
+          '--member-id',
+          'member-1',
+          '--page-size',
+          '1',
+          '--format',
+          'table',
+        ]);
+        expect(output.exitCode).toBe(failed ? 3 : undefined);
+        expect(query.mock.calls.map(([params]) => params.page)).toEqual([1, 2]);
+        for (const [params] of query.mock.calls)
+          expect(params).toMatchObject({
+            seatType: 'pro',
+            status: 'active',
+            assignment: 'assigned',
+            memberId: 'member-1',
+            pageSize: 1,
+            clampToLastPage: true,
+          });
+        expect(query.mock.calls[1][0].signal).toBe(query.mock.calls[0][0].signal);
+        expect(query.mock.calls[0][0].signal?.aborted).toBe(true);
+        expect(process.listenerCount('SIGINT')).toBe(listeners);
+      } finally {
+        if (stdin) Object.defineProperty(process.stdin, 'isTTY', stdin);
+        else Reflect.deleteProperty(process.stdin, 'isTTY');
+        if (stdout) Object.defineProperty(process.stdout, 'isTTY', stdout);
+        else Reflect.deleteProperty(process.stdout, 'isTTY');
+      }
+    },
+  );
+  it.each(
+    [3, 999].flatMap((page) => ['json', 'text', 'table'].map((format) => ({ page, format }))),
+  )(
+    'recovers pagination and a warning through the command and service when out-of-range totals are zeroed %#',
+    async ({ page, format }) => {
+      const rows = Array.from({ length: 24 }, (_, n) => ({
+        InstanceCode: `seat-${n}`,
+        SpecType: 'standard',
+        Status: 'REFUNDED',
+        EquityList: [],
+      }));
+      const api = makeMockApiClient({
+        flat: async ({ action, params }) => {
+          if (action === 'GetSubscriptionSeatDetails') {
+            const current = Number(params?.PageNo);
+            return {
+              Success: true,
+              Data: {
+                Items: rows.slice((current - 1) * 20, current * 20),
+                Total: current > 2 ? 0 : 24,
+                PageNo: current,
+                PageSize: 20,
+              },
+            };
+          }
+          return {
+            Success: true,
+            Data: { SubscriptionList: rows, TotalCount: 24, CurrentPage: 1, PageSize: 100 },
+          };
+        },
+      });
+      holder.services = makeMockServices({
+        subscriptionTokenPlanService: {
+          listTokenPlanSeats: (params: ListTokenPlanSeatsParams) => loadTokenPlanSeats(api, params),
+        },
+      });
+      const output = await runCommand(buildTokenPlan, [
+        'subscription',
+        'tokenplan',
+        'seats',
+        '--page',
+        String(page),
+        '--format',
+        format,
+      ]);
+      expect(output.exitCode).toBeUndefined();
+      expect(output.stderr).toContain(`Requested page ${page} exceeds total pages (2)`);
+      if (format === 'json') {
+        const data = JSON.parse(output.stdout);
+        expect(data.page).toEqual({ current: page, size: 20, total: 24 });
+        expect(data.pagination).toMatchObject({ page, totalCount: 24, hasMore: false });
+        expect(data.items).toEqual([]);
+        expect(output.stderr).toContain('No results to display.');
+      } else {
+        const text = format === 'text' ? output.stdout : lastRenderedFrame();
+        expect(text).toContain('Page 2/2');
+        expect(text).toContain('Total: 24');
+        expect(text).toContain('seat-20');
+        expect(text).not.toContain('No seats matched');
+        expect(output.stderr).toContain('starting from last page.');
+      }
+    },
+  );
+
+  it.each(
+    [60, 200].flatMap((columns) =>
+      ['text', 'table', 'json'].flatMap((format) =>
+        ['seat-1', null, undefined].map((seatId) => ({ columns, format, seatId })),
+      ),
+    ),
+  )(
+    'hides the record ID in $format at $columns columns while preserving JSON ($seatId)',
+    async ({ columns, format, seatId }) => {
+      const originalColumns = Object.getOwnPropertyDescriptor(process.stdout, 'columns');
+      Object.defineProperty(process.stdout, 'columns', { configurable: true, value: columns });
+      let tableFrame = '';
+      if (format === 'table') {
+        renderWithInkSpy.mockImplementationOnce(async (element) => {
+          const stdout = new PassThrough();
+          Object.defineProperty(stdout, 'columns', { value: columns });
+          stdout.on('data', (chunk: Buffer) => {
+            // CI teardown can append a standalone newline after the rendered frame.
+            tableFrame += stripVTControlCharacters(chunk.toString());
+          });
+          const instance = render(element, {
+            stdout: stdout as unknown as NodeJS.WriteStream,
+            debug: true,
+            patchConsole: false,
+            exitOnCtrlC: false,
+          });
+          const exited = instance.waitUntilExit();
+          try {
+            await new Promise((resolve) => setImmediate(resolve));
+          } finally {
+            instance.unmount();
+            await exited;
+            stdout.destroy();
+          }
+        });
+      }
+      const item: TokenPlanSeatsResult['items'][number] = {
+        instanceCode: 'instance-1',
+        specType: 'standard',
+        status: 'NORMAL',
+        memberId: 'member-full-identifier',
+        memberDisplayName: 'Demo Member',
+        assignable: true,
+        assignment: 'Assigned',
+        payMode: 'PrePaid',
+        productType: 'sfm_tokenplanteams_dp_cn',
+        cycle: null,
+        config: null,
+        subscriptionId: null,
+        commodityCode: 'sfm_tokenplanteams_dp_cn',
+        edition: 'team',
+        subscriptionTier: null,
+        subscriptionStatus: null,
+        subscriptionStartAt: '2026-11-01T00:00:00.000Z',
+        subscriptionEndAt: '2026-12-01T00:00:00.000Z',
+        remainingDays: 27,
+        seatId,
+        totalCredits: '1000.12345',
+        remainingCredits: '0',
+      };
+      if (seatId === undefined) delete item.seatId;
+      const serviceResult: TokenPlanSeatsResult = {
+        page: { current: 1, size: 20, total: 1 },
+        filter: { specType: null },
+        items: [item],
+        diagnostics: [],
+      };
+      const before = structuredClone(serviceResult);
+      const spy = vi.fn(async () => serviceResult);
+      holder.services = makeMockServices({
+        subscriptionTokenPlanService: { listTokenPlanSeats: spy },
+      });
+      let output: Awaited<ReturnType<typeof runCommand>>;
+      try {
+        output = await runCommand(buildTokenPlan, [
+          'subscription',
+          'tokenplan',
+          'seats',
+          '--format',
+          format,
+        ]);
+      } finally {
+        if (originalColumns) Object.defineProperty(process.stdout, 'columns', originalColumns);
+        else Reflect.deleteProperty(process.stdout, 'columns');
+      }
+      expect(output.exitCode).toBeUndefined();
+      expect(output.stderr).toBe('');
+      if (format === 'json') {
+        const json = JSON.parse(output.stdout) as TokenPlanSeatsResult;
+        expect(json).toEqual(before);
+        expect(Object.hasOwn(json.items[0], 'seatId')).toBe(seatId !== undefined);
+      } else {
+        const frame = format === 'text' ? output.stdout : tableFrame;
+        expect(frame).not.toContain('SEAT RECORD ID');
+        expect(frame).not.toContain('seat-1');
+        expect(frame).toContain('instance-1');
+        for (const line of [
+          'Commodity: sfm_tokenplanteams_dp_cn',
+          'Edition: team',
+          'Subscription Start At: 2026-11-01 08:00:00',
+          'Subscription End At: 2026-12-01 08:00:00',
+          'Remaining Days: 27',
+          'Demo Member',
+          'member-full-identifier',
+          '1,000.12345',
+        ])
+          expect(frame).toContain(line);
+        expect(frame).not.toMatch(/Subscription (ID|Tier|Status):/);
+        expect(frame).not.toContain('Reset At');
+      }
+      expect(serviceResult).toStrictEqual(before);
+      expect(serviceResult.items[0]).toEqual(item);
+    },
+  );
+
   function mockSeats(items = true) {
     const spy = vi.fn(
       async (params: ListTokenPlanSeatsParams): Promise<TokenPlanSeatsResult> => ({
         page: { current: params.page ?? 1, size: params.pageSize ?? 20, total: items ? 10 : 0 },
-        filter: { specType: params.specType ?? null },
+        filter: {
+          specType: params.seatType ?? params.specType ?? null,
+          status: params.status ?? 'all',
+        },
         items: items
           ? [
               {
                 instanceCode: 'seat-test-1',
-                specType: params.specType ?? 'max',
+                specType: params.seatType ?? params.specType ?? 'max',
                 status: 'NORMAL',
                 memberId: '',
                 assignable: true,
@@ -1186,9 +1532,17 @@ describe('subscription tokenplan seats spec filter', () => {
         ]);
         const specType = input.toLowerCase();
         expect(result.exitCode).toBeUndefined();
-        expect(result.stderr).toBe('');
+        expect(result.stderr).toBe('Warning: --spec-type is deprecated; use --seat-type.\n');
         expect(ensureAuthenticatedSpy).toHaveBeenCalledOnce();
-        expect(spy).toHaveBeenCalledExactlyOnceWith({ page: 2, pageSize: 5, specType });
+        expect(spy).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            page: 2,
+            pageSize: 5,
+            specType,
+            signal: expect.any(AbortSignal),
+            ...(format !== 'json' ? { clampToLastPage: true } : {}),
+          }),
+        );
         if (format === 'json') {
           expect(JSON.parse(result.stdout)).toMatchObject({
             filter: { specType },
@@ -1202,6 +1556,39 @@ describe('subscription tokenplan seats spec filter', () => {
     );
   }
 
+  it.each(['authentication', 'service'])(
+    'shows the legacy flag reminder before %s failure',
+    async (failure) => {
+      const spy = mockSeats();
+      const error = Object.assign(new Error('Please login.'), {
+        code: 'AUTH_REQUIRED',
+        exitCode: 2,
+      });
+      if (failure === 'authentication')
+        ensureAuthenticatedSpy.mockImplementationOnce(() => {
+          throw error;
+        });
+      else spy.mockRejectedValueOnce(error);
+      const result = await runCommand(buildTokenPlan, [
+        'subscription',
+        'tokenplan',
+        'seats',
+        '--spec-type',
+        'max',
+        '--format',
+        'json',
+      ]);
+      expect(result.exitCode).toBe(2);
+      expect(result.stdout).toBe('');
+      expect(
+        result.stderr.startsWith('Warning: --spec-type is deprecated; use --seat-type.\n'),
+      ).toBe(true);
+      expect(JSON.parse(result.stderr.split('\n').slice(1).join('\n')).error.code).toBe(
+        'AUTH_REQUIRED',
+      );
+      if (failure === 'authentication') expect(spy).not.toHaveBeenCalled();
+    },
+  );
   it('keeps an empty max result successful', async () => {
     mockSeats(false);
     const result = await runCommand(buildTokenPlan, [
@@ -1227,7 +1614,9 @@ describe('subscription tokenplan seats spec filter', () => {
       'json',
     ]);
     expect(result.exitCode).toBeUndefined();
-    expect(spy).toHaveBeenCalledExactlyOnceWith({ page: 1, pageSize: 20 });
+    expect(spy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ page: 1, pageSize: 20, signal: expect.any(AbortSignal) }),
+    );
     expect(JSON.parse(result.stdout)).toMatchObject({
       filter: { specType: null },
       items: [{ specType: 'max' }],
@@ -1247,13 +1636,13 @@ describe('subscription tokenplan seats spec filter', () => {
         '--format',
         'json',
       ]);
-      expect(result.exitCode).toBe(1);
+      expect(result.exitCode).toBe(4);
       expect(result.stdout).toBe('');
       expect(JSON.parse(result.stderr)).toEqual({
         error: {
           code: 'INVALID_ARGUMENT',
           message: '--spec-type must be one of: standard, pro, max',
-          exit_code: 1,
+          exit_code: 4,
         },
       });
       expect(ensureAuthenticatedSpy).not.toHaveBeenCalled();
@@ -1265,6 +1654,226 @@ describe('subscription tokenplan seats spec filter', () => {
     const program = new Command();
     buildTokenPlan(program);
     const seats = program.commands[0].commands[0].commands.find((cmd) => cmd.name() === 'seats');
-    expect(seats?.helpInformation()).toContain('Filter by seat spec type: standard, pro, max');
+    expect(seats?.helpInformation()).toContain('Filter by seat type');
+    expect(seats?.helpInformation()).toContain('Allowed values: standard, pro, max');
+    expect(seats?.helpInformation()).not.toContain('--spec-type');
+  });
+  // Omitted status defaults to all. Reject invalid or empty values before authentication.
+  it.each([
+    { flags: [], status: 'all' },
+    ...['active', 'expired', 'refunded', 'all'].map((status) => ({
+      flags: ['--status', status],
+      status,
+    })),
+  ])('forwards seats status=$status and echoes it in JSON filter', async ({ flags, status }) => {
+    const spy = mockSeats(false);
+    const result = await runCommand(buildTokenPlan, [
+      'subscription',
+      'tokenplan',
+      'seats',
+      ...flags,
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderr).toBe('');
+    expect(spy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status }));
+    expect(JSON.parse(result.stdout).filter).toMatchObject({ status, specType: null });
+  });
+  it.each(['json', 'text', 'table'])(
+    '%s rejects illegal and empty seats status before authentication',
+    async (format) => {
+      for (const status of ['unknown', '', ' ', 'used_up']) {
+        const spy = mockSeats(false);
+        const result = await runCommand(buildTokenPlan, [
+          'subscription',
+          'tokenplan',
+          'seats',
+          '--status',
+          status,
+          '--format',
+          format,
+        ]);
+        expect(result.exitCode).toBe(4);
+        expect(result.stdout).toBe('');
+        expect(ensureAuthenticatedSpy).not.toHaveBeenCalled();
+        expect(spy).not.toHaveBeenCalled();
+        expect(renderWithInkSpy).not.toHaveBeenCalled();
+        expect(interruptActiveCommand()).toBe(false);
+      }
+    },
+  );
+  it('documents seats status choices and its all default without authentication', () => {
+    const program = new Command();
+    buildTokenPlan(program);
+    const seats = program.commands[0].commands[0].commands.find((cmd) => cmd.name() === 'seats');
+    const help = seats?.helpInformation().replace(/\s+/g, ' ');
+    expect(help).toContain('--status');
+    expect(help).toContain('Allowed values: active, expired, refunded, all');
+    expect(help).toContain('default: all');
+    expect(ensureAuthenticatedSpy).not.toHaveBeenCalled();
+  });
+  it('forwards new filters without a deprecated reminder', async () => {
+    const spy = mockSeats();
+    const result = await runCommand(buildTokenPlan, [
+      'subscription',
+      'tokenplan',
+      'seats',
+      '--seat-type',
+      'MAX',
+      '--assignment',
+      'assigned',
+      '--member-id',
+      'target-id',
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderr).toBe('');
+    expect(spy).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        seatType: 'max',
+        assignment: 'assigned',
+        memberId: 'target-id',
+        page: 1,
+        pageSize: 20,
+        signal: expect.any(AbortSignal),
+      }),
+    );
+    expect(JSON.parse(result.stdout).filter.specType).toBe('max');
+  });
+
+  it('accepts equivalent alias values with exactly one reminder', async () => {
+    const spy = mockSeats();
+    const result = await runCommand(buildTokenPlan, [
+      'subscription',
+      'tokenplan',
+      'seats',
+      '--seat-type',
+      'max',
+      '--spec-type',
+      'MAX',
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBeUndefined();
+    expect(result.stderr).toBe('Warning: --spec-type is deprecated; use --seat-type.\n');
+    expect(spy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ seatType: 'max' }));
+  });
+
+  it.each([
+    ['--seat-type', 'future'],
+    ['--assignment', 'all'],
+    ['--member-id', ' '],
+    ['--seat-type', 'pro', '--spec-type', 'max'],
+  ])('rejects invalid new flags before identity or business requests: %j', async (...flags) => {
+    const spy = mockSeats();
+    const result = await runCommand(buildTokenPlan, [
+      'subscription',
+      'tokenplan',
+      'seats',
+      ...flags,
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBe(4);
+    expect(result.stdout).toBe('');
+    expect(ensureAuthenticatedSpy).not.toHaveBeenCalled();
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  for (const format of ['json', 'text', 'table']) {
+    for (const [flag, maximum] of [
+      ['--page', 10_000],
+      ['--page-size', 100],
+    ] as const) {
+      it.each([
+        '0',
+        '-1',
+        '1.5',
+        '1.0',
+        'abc',
+        '1abc',
+        '1e2',
+        '0x10',
+        '',
+        ' ',
+        ' 1',
+        '1 ',
+        '1\n',
+        '9007199254740993',
+        String(maximum + 1),
+      ])(`${format} rejects ${flag}=%s before authentication without clamping`, async (value) => {
+        const spy = mockSeats();
+        const listeners = process.listenerCount('SIGINT');
+        const result = await runCommand(buildTokenPlan, [
+          'subscription',
+          'tokenplan',
+          'seats',
+          flag,
+          value,
+          '--format',
+          format,
+        ]);
+        expect(result.exitCode).toBe(4);
+        expect(result.stdout).toBe('');
+        expect(ensureAuthenticatedSpy).not.toHaveBeenCalled();
+        expect(spy).not.toHaveBeenCalled();
+        expect(renderWithInkSpy).not.toHaveBeenCalled();
+        const message = `${flag} must be an integer between 1 and ${maximum}.`;
+        if (format === 'json') {
+          expect(JSON.parse(result.stderr)).toEqual({
+            error: { code: 'INVALID_ARGUMENT', message, exit_code: 4 },
+          });
+        } else expect(result.stderr).toContain(message);
+        expect(process.listenerCount('SIGINT')).toBe(listeners);
+        expect(interruptActiveCommand()).toBe(false);
+      });
+    }
+  }
+
+  it.each([
+    { flags: [], page: 1, pageSize: 20 },
+    { flags: ['--page', '2'], page: 2, pageSize: 20 },
+    { flags: ['--page-size', '1'], page: 1, pageSize: 1 },
+    { flags: ['--page', '10000', '--page-size', '100'], page: 10000, pageSize: 100 },
+    { flags: ['--page', '001', '--page-size', '020'], page: 1, pageSize: 20 },
+  ])(
+    'applies defaults only to omitted pagination options: $flags',
+    async ({ flags, page, pageSize }) => {
+      const spy = mockSeats(false);
+      const result = await runCommand(buildTokenPlan, [
+        'subscription',
+        'tokenplan',
+        'seats',
+        ...flags,
+        '--format',
+        'json',
+      ]);
+      expect(result.exitCode).toBeUndefined();
+      expect(result.stderr).toBe('');
+      expect(spy).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ page, pageSize }));
+      expect(JSON.parse(result.stdout).page).toEqual({ current: page, size: pageSize, total: 0 });
+    },
+  );
+
+  it('interrupts the seats query and cleans up the REPL handler', async () => {
+    const spy = vi.fn(async (params: ListTokenPlanSeatsParams) => {
+      expect(interruptActiveCommand()).toBe(true);
+      params.signal!.throwIfAborted();
+    });
+    holder.services = makeMockServices({
+      subscriptionTokenPlanService: { listTokenPlanSeats: spy },
+    });
+    const result = await runCommand(buildTokenPlan, [
+      'subscription',
+      'tokenplan',
+      'seats',
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBe(130);
+    expect(result.stdout).toBe('');
+    expect(interruptActiveCommand()).toBe(false);
   });
 });

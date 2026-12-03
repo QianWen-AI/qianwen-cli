@@ -4,7 +4,7 @@ import { TokenPlanPurchaseGates } from '../../src/services/tokenplan-purchase-ga
 import { makeMockApiClient } from '../helpers/service-mocks.js';
 import { createApiClient } from '../../src/api/api-client.js';
 import type { CallFlatApiOptions } from '../../src/api/api-client.js';
-import type { RequestOptions } from '../../src/api/base-client.js';
+import type { BaseClient, RequestOptions } from '../../src/api/base-client.js';
 import type { RawApiEnvelope } from '../../src/types/api-envelope.js';
 
 // ---------------------------------------------------------------------------
@@ -294,15 +294,18 @@ function buildGatesWithFlat(handler: FlatHandler) {
 
 describe('TokenPlanPurchaseGates.getPaymentCapabilities', () => {
   function buildGatesWithEnvelope(paymentEnvelope: RawApiEnvelope<unknown>) {
-    const request = vi.fn(async <Response>(options: RequestOptions): Promise<Response> => {
-      const body = JSON.parse(options.body ?? '{}') as { action?: string };
-      if (body.action === 'LoadHumanInfo') {
-        return { code: '200', data: humanResponse('china-site', 'nb-123') } as Response;
-      }
-      if (body.action === 'GetUserPaymentMethod') return paymentEnvelope as Response;
-      throw new Error(`Unexpected action: ${body.action}`);
-    });
-    const gates = new TokenPlanPurchaseGates(createApiClient({ baseClient: { request } }));
+    const base: BaseClient = {
+      request: async <Response>(options: RequestOptions): Promise<Response> => {
+        const body = JSON.parse(options.body ?? '{}') as { action?: string };
+        if (body.action === 'LoadHumanInfo') {
+          return { code: '200', data: humanResponse('china-site', 'nb-123') } as Response;
+        }
+        if (body.action === 'GetUserPaymentMethod') return paymentEnvelope as Response;
+        throw new Error(`Unexpected action: ${body.action}`);
+      },
+    };
+    const request = vi.spyOn(base, 'request');
+    const gates = new TokenPlanPurchaseGates(createApiClient({ baseClient: base }));
     return { gates, request };
   }
 

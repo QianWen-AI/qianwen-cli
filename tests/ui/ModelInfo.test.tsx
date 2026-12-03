@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { render } from 'ink-testing-library';
+import { render, cleanup } from 'ink-testing-library';
 import stripAnsi from 'strip-ansi';
 import { ModelInfoInk } from '../../src/ui/ModelInfo.js';
 import type { ModelDetailViewModel } from '../../src/view-models/models.js';
@@ -37,6 +37,7 @@ beforeEach(() => {
   Object.defineProperty(process.stdout, 'columns', { value: 100, configurable: true });
 });
 afterEach(() => {
+  cleanup();
   Object.defineProperty(process.stdout, 'columns', { value: ORIGINAL_COLUMNS, configurable: true });
 });
 

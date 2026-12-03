@@ -73,7 +73,11 @@ function availableInstancesResponse(
   };
 }
 
-function availableInstance(overrides: Partial<AvailableInstanceItem> = {}): AvailableInstanceItem {
+type AvailableInstanceFixture = AvailableInstanceItem & { RenewalDuration?: number };
+
+function availableInstance(
+  overrides: Partial<AvailableInstanceFixture> = {},
+): AvailableInstanceFixture {
   return {
     InstanceID: 'sub-1',
     ProductCode: 'sfm',
@@ -440,10 +444,7 @@ describe('TokenplanService.fetchTokenPlan', () => {
     expect(out).toEqual({ subscribed: false });
   });
 
-  it('returns { subscribed: false } when Promise.all rejects', async () => {
-    // Make site.features.tokenPlanCommodityCodes access throw to trigger the
-    // outer try/catch path. We do this by mocking apiClient + then asserting
-    // the catch branch via injected error.
+  it('returns { subscribed: false } when every subscription lookup fails', async () => {
     const apiClient = makeMockApiClient();
     apiClient.callFlatApi.mockImplementation(() => {
       return Promise.reject(new Error('network'));
@@ -1435,6 +1436,72 @@ describe('additive team seat summaries', () => {
     ]);
     expect(diagnostics).toEqual([]);
     expect(raw).toEqual(before);
+  });
+
+  it.each(
+    ['Unit', 'UnitName', 'EquityUnit'].flatMap((field) =>
+      [false, true].flatMap((outer) =>
+        ['Requests', 0, false, ''].map((value) => ({ field, outer, value })),
+      ),
+    ),
+  )(
+    'rejects conflicting credit and enclosing units in the team summary %#',
+    ({ field, outer, value }) => {
+      const invalid = { [field]: value };
+      const raw = response([
+        group({
+          EquityList: [
+            {
+              EquityType: 'CREDITS',
+              Unit: 'Credits',
+              TotalValue: '100',
+              SurplusValue: '40',
+              ...(outer ? {} : invalid),
+            },
+          ],
+          ...(outer ? invalid : {}),
+        }),
+      ]);
+      const diagnostics: SubscriptionDiagnostic[] = [];
+      expect(parseTeamSeatGroups(raw, [])?.[0]).toMatchObject({
+        totalValue: null,
+        surplusValue: null,
+        seats: 2,
+      });
+      expect(parseTeamSeatTypeSummaries(raw, diagnostics)?.[0]).toMatchObject({
+        totalCredits: null,
+        remainingCredits: null,
+        remainingPct: null,
+      });
+      expect(diagnostics).toEqual(
+        expect.arrayContaining([expect.objectContaining({ errorCode: 'IncompleteCredits' })]),
+      );
+    },
+  );
+
+  it('accepts valid Credits aliases, omitted units, and real zero values in the team summary', () => {
+    const diagnostics: SubscriptionDiagnostic[] = [];
+    const raw = response([
+      group({
+        UnitName: null,
+        EquityUnit: 'Credit',
+        EquityList: [
+          {
+            EquityType: 'CREDITS',
+            Unit: ' credits ',
+            EquityUnit: null,
+            TotalValue: '100',
+            SurplusValue: '0',
+          },
+        ],
+      }),
+    ]);
+    expect(parseTeamSeatTypeSummaries(raw, diagnostics)?.[0]).toMatchObject({
+      totalCredits: '100',
+      remainingCredits: '0',
+      remainingPct: 0,
+    });
+    expect(diagnostics).toEqual([]);
   });
 
   it.each([

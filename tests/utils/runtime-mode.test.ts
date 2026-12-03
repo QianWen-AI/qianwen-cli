@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { setReplMode, isReplMode, loginCommand, formatCmd } from '../../src/utils/runtime-mode.js';
 import { site } from '../../src/site.js';
+import {
+  billingSummaryNote,
+  billingBreakdownNote,
+} from '../../src/commands/billing/deprecation.js';
 
 const s = {
   ...site,
@@ -13,6 +17,14 @@ const s = {
 // to REPL once and assert all helpers reflect the flip.
 
 describe('runtime-mode (one-shot defaults)', () => {
+  it('includes the executable in the shared billing deprecation notes', () => {
+    expect(billingSummaryNote()).toBe(
+      '`billing summary` is deprecated and will be removed soon, use `billing overview` instead.',
+    );
+    expect(billingBreakdownNote()).toBe(
+      '`billing breakdown` is deprecated and will be removed soon, use `billing payg-breakdown` instead.',
+    );
+  });
   it('isReplMode → false initially', () => {
     expect(isReplMode()).toBe(false);
   });
@@ -28,6 +40,14 @@ describe('runtime-mode (one-shot defaults)', () => {
 });
 
 describe('runtime-mode (after setReplMode)', () => {
+  it('uses bare commands for billing migration reminders in REPL mode', () => {
+    expect(billingSummaryNote()).toBe(
+      '`billing summary` is deprecated and will be removed soon, use `billing overview` instead.',
+    );
+    expect(billingBreakdownNote()).toBe(
+      '`billing breakdown` is deprecated and will be removed soon, use `billing payg-breakdown` instead.',
+    );
+  });
   beforeEach(() => {
     // No reset API exists — once flipped, the flag stays true. Tests within
     // this block run with REPL mode enabled, mirroring real REPL startup.

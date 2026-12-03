@@ -3,6 +3,7 @@ import type {
   BreakdownGroupBy,
   ChargeType,
 } from '../../types/billing-extra.js';
+import { CliError } from '../../utils/errors.js';
 
 const VALID_GROUP_BY: BreakdownGroupBy[] = ['model', 'api-key'];
 const CHARGE_TYPE_MAP: Record<string, ChargeType> = {
@@ -13,27 +14,42 @@ const CHARGE_TYPE_MAP: Record<string, ChargeType> = {
 const VALID_GRANULARITY: AnalysisGranularity[] = ['day', 'month'];
 
 export function parseGroupBy(raw: unknown, fallback: BreakdownGroupBy = 'model'): BreakdownGroupBy {
+  if (raw === undefined) return fallback;
   if (typeof raw === 'string' && (VALID_GROUP_BY as string[]).includes(raw)) {
     return raw as BreakdownGroupBy;
   }
-  return fallback;
+  throw new CliError({
+    code: 'INVALID_ARGUMENT',
+    message: '--group-by must be model or api-key.',
+    exitCode: 4,
+  });
 }
 
 export function parseChargeType(raw: unknown, fallback: ChargeType = 'all'): ChargeType {
-  if (typeof raw === 'string' && raw in CHARGE_TYPE_MAP) {
+  if (raw === undefined) return fallback;
+  if (typeof raw === 'string' && Object.hasOwn(CHARGE_TYPE_MAP, raw)) {
     return CHARGE_TYPE_MAP[raw];
   }
-  return fallback;
+  throw new CliError({
+    code: 'INVALID_ARGUMENT',
+    message: '--charge-type must be all, subscription or payg.',
+    exitCode: 4,
+  });
 }
 
 export function parseGranularity(
   raw: unknown,
   fallback: AnalysisGranularity = 'day',
 ): AnalysisGranularity {
+  if (raw === undefined) return fallback;
   if (typeof raw === 'string' && (VALID_GRANULARITY as string[]).includes(raw)) {
     return raw as AnalysisGranularity;
   }
-  return fallback;
+  throw new CliError({
+    code: 'INVALID_ARGUMENT',
+    message: '--granularity must be day or month.',
+    exitCode: 4,
+  });
 }
 
 export function defaultMonthRange(): { from: string; to: string } {

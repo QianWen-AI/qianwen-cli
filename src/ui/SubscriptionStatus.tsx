@@ -1,4 +1,5 @@
 import React from 'react';
+import { ShanghaiTimeNote } from './CommercialDisplay.js';
 import { Box, Text } from 'ink';
 import { Section } from './Section.js';
 import { Table } from './Table.js';
@@ -205,57 +206,64 @@ export function SubscriptionStatusInk({ vm }: SubscriptionStatusInkProps) {
   const hasEditionSections = editionSections.length > 0;
 
   return (
-    <Section title="Subscription Status" borderStyle="double" footer={vm.footnote ?? undefined}>
-      <Box flexDirection="column" paddingLeft={2}>
-        {hasEditionSections ? (
-          <>
-            <Text color={colors.brand}>{sectionDivider('Token Plans', width)}</Text>
-            {editionSections.map((section, index) => (
-              <Box
-                key={section.id}
-                flexDirection="column"
-                paddingLeft={2}
-                marginTop={index === 0 ? 0 : 1}
-              >
-                <Text bold>{section.title}</Text>
-                <Box flexDirection="column" paddingLeft={2}>
-                  {section.fields.map((field) => (
-                    <Text key={field.label}>
-                      {field.label.padEnd(18)}
-                      {field.value}
-                    </Text>
-                  ))}
-                  {section.id === 'tokenplan-individual' && (
-                    <TokenPlanDetailTables
-                      tables={section.detailTables ?? []}
-                      paddingLeft={0}
-                      maxTotalWidth={Math.max(1, columns - 8)}
-                      recordTitleGap={0}
-                    />
+    <Box flexDirection="column">
+      <Section title="Subscription Status" borderStyle="double" footer={vm.footnote ?? undefined}>
+        <Box flexDirection="column" paddingLeft={2}>
+          {hasEditionSections ? (
+            <>
+              <Text color={colors.brand}>{sectionDivider('Token Plans', width)}</Text>
+              {editionSections.map((section, index) => (
+                <Box
+                  key={section.id}
+                  flexDirection="column"
+                  paddingLeft={2}
+                  marginTop={index === 0 ? 0 : 1}
+                >
+                  <Text bold>{section.title}</Text>
+                  <Box flexDirection="column" paddingLeft={2}>
+                    {section.fields.map((field) => (
+                      <Text key={field.label}>
+                        {field.label.padEnd(18)}
+                        {field.value}
+                      </Text>
+                    ))}
+                    {section.id === 'tokenplan-individual' && (
+                      <TokenPlanDetailTables
+                        tables={section.detailTables ?? []}
+                        paddingLeft={0}
+                        maxTotalWidth={Math.max(1, columns - 8)}
+                        recordTitleGap={0}
+                      />
+                    )}
+                  </Box>
+                  {section.id === 'tokenplan-team' && vm.tokenPlanSection && (
+                    <TeamSeatUsage section={vm.tokenPlanSection} />
+                  )}
+                  {section.id === 'tokenplan-team' && vm.seatDetails && (
+                    <Box paddingLeft={2} flexDirection="column">
+                      <TokenPlanSeatDetails details={vm.seatDetails} indent={8} />
+                    </Box>
                   )}
                 </Box>
-                {section.id === 'tokenplan-team' && vm.tokenPlanSection && (
-                  <TeamSeatUsage section={vm.tokenPlanSection} />
-                )}
-                {section.id === 'tokenplan-team' && vm.seatDetails && (
-                  <Box paddingLeft={2} flexDirection="column">
-                    <TokenPlanSeatDetails details={vm.seatDetails} indent={8} />
-                  </Box>
-                )}
-              </Box>
-            ))}
-          </>
-        ) : vm.tokenPlanSection ? (
-          <LegacyTokenPlanSection section={vm.tokenPlanSection} width={width} />
-        ) : (
-          <FlatFallback vm={vm} />
-        )}
-        {vm.creditPackSection && <CreditPackSection section={vm.creditPackSection} width={width} />}
-        {vm.recentOrdersSection && (
-          <RecentOrdersSection section={vm.recentOrdersSection} width={width} />
-        )}
+              ))}
+            </>
+          ) : vm.tokenPlanSection ? (
+            <LegacyTokenPlanSection section={vm.tokenPlanSection} width={width} />
+          ) : (
+            <FlatFallback vm={vm} />
+          )}
+          {vm.creditPackSection && (
+            <CreditPackSection section={vm.creditPackSection} width={width} />
+          )}
+          {vm.recentOrdersSection && (
+            <RecentOrdersSection section={vm.recentOrdersSection} width={width} />
+          )}
+        </Box>
+      </Section>
+      <Box paddingLeft={2}>
+        <ShanghaiTimeNote width={Math.max(1, columns - 2)} />
       </Box>
-    </Section>
+    </Box>
   );
 }
 

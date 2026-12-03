@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { runCommand } from '../../helpers/run-command.js';
 import { makeMockApiClient, makeModel } from '../../helpers/api-client.js';
 import type { ApiClient } from '../../../src/api/client.js';
+import type { ReactElement } from 'react';
+import type { UsageBreakdownViewModel } from '../../../src/view-models/usage.js';
 import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-mock.js';
 
 // ── Module mocks (hoisted) ───────────────────────────────────────────
@@ -10,7 +12,7 @@ import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-
 const holder: { client: ApiClient } = { client: makeMockApiClient() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: ReactElement<{ vm: UsageBreakdownViewModel }>) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/api/client.js', () => ({

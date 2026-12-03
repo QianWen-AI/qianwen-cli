@@ -56,6 +56,8 @@ import { CliError } from '../utils/errors.js';
 import { EXIT_CODES } from '../utils/exit-codes.js';
 import { sumAmountStrings } from '../utils/amount.js';
 import { DecimalAmount } from '../utils/decimal-amount.js';
+import type { BillingQueryContext } from './billing-query.js';
+import { querySubscriptionOrders } from './subscription-orders.js';
 import { createTokenPlanBenefitsReader } from './tokenplan-benefits.js';
 import type { TokenPlanHarnessBenefits } from './tokenplan-benefits.js';
 import {
@@ -453,7 +455,6 @@ export class SubscriptionService {
       };
     }
 
-    // Phase 3: best-effort recent orders (non-fatal).
     let recentOrders: SubscriptionRecentOrder[] = [];
     try {
       const tokenPlanCommodityCodes = [
@@ -478,7 +479,7 @@ export class SubscriptionService {
         status: o.status,
       }));
     } catch {
-      // Non-fatal: recent orders are supplementary.
+      // Still return the subscription summary when the recent orders request fails.
     }
 
     const data = this.assembleStatus(lookup, recentOrders);
@@ -499,7 +500,14 @@ export class SubscriptionService {
     return { data, diagnostics };
   }
 
-  async listOrders(opts: ListOrdersOptions): Promise<SubscriptionOrdersResult> {
+  async listOrders(
+    opts: ListOrdersOptions,
+    queryContext?: BillingQueryContext,
+  ): Promise<SubscriptionOrdersResult> {
+    // The status/recent-order callers retain their legacy cache and projection.
+    if (queryContext || opts.signal || opts.orderId || opts.paymentStatus || opts.detail) {
+      return querySubscriptionOrders(this.apiClient, opts, queryContext);
+    }
     const cacheKey = `orders:${opts.from ?? ''}:${opts.to ?? ''}:${opts.type ?? ''}:${opts.page}:${opts.pageSize}:${opts.commodityCodeList ?? ''}`;
 
     const nbId = await this.resolveNbId();

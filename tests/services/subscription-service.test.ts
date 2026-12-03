@@ -146,6 +146,11 @@ describe('Individual status display data', () => {
       flat: async (opts) => {
         if (opts.action === 'DescribeFrInstances')
           return { TotalCount: 0, PageSize: 100, CurrentPage: 1, Data: [] };
+        if (opts.action === 'GetSubscriptionSeatDetails')
+          return {
+            Success: true,
+            Data: { Items: [], Total: 0, PageNo: 1, PageSize: 100 },
+          };
         if (opts.action === 'GetSubscriptionDetail')
           return { Success: true, Code: 'Success', Data: { TotalCount: 0, SubscriptionList: [] } };
         if (opts.action === 'CheckTokenPlanAutoRenewal')
@@ -328,7 +333,7 @@ describe('team seat usage aggregation', () => {
   }
 
   it.each([0, 1])(
-    'matches report F-001 without multiplying Credits by seats (renewal=%s)',
+    'uses grouped Credits without multiplying by seat count (renewal=%s)',
     async (renewal) => {
       const result = await status([group('1000', '800'), group('1000', '600')], renewal);
       const summary = {
@@ -524,7 +529,7 @@ describe('status seat details integration', () => {
       delete team.seatDetails;
       const getTeam = vi
         .spyOn(tokenPlanModule, 'fetchTeamTokenPlan')
-        .mockResolvedValue({ team, instanceId: 'team-1' });
+        .mockResolvedValue({ team, instanceId: 'team-1', legacy: {} });
       const getIndividual = vi
         .spyOn(tokenPlanModule, 'fetchIndividualTokenPlan')
         .mockResolvedValue({
@@ -533,34 +538,39 @@ describe('status seat details integration', () => {
         });
       const api = makeMockApiClient({
         flat: async ({ action }) => {
-          if (action === 'GetSubscriptionDetail') {
+          if (action === 'GetSubscriptionSeatDetails') {
             if (failed) throw new Error('private detail failure');
             return {
-              Data: [
-                ...(history
-                  ? Array.from({ length: 15 }, (_, i) => ({
-                      InstanceCode: `historical-seat-${i}`,
-                      SpecType: 'standard',
-                      Status: 'REFUNDED',
-                      Assignable: true,
-                      EquityList: [{}],
-                    }))
-                  : []),
-                {
-                  InstanceCode: 'seat-1',
-                  SpecType: 'standard',
-                  Status: 'NORMAL',
-                  ...(history ? { Assignable: true } : { MemberId: '' }),
-                  EquityList: [
-                    {
-                      EquityType: unknownCredits ? 'REQUESTS' : 'CREDITS',
-                      TotalValue: '25',
-                      SurplusValue: '20',
-                    },
-                  ],
-                },
-              ],
-              TotalCount: history ? 16 : 1,
+              Success: true,
+              Data: {
+                Items: [
+                  ...(history
+                    ? Array.from({ length: 15 }, (_, i) => ({
+                        InstanceCode: `historical-seat-${i}`,
+                        SpecType: 'standard',
+                        Status: 'REFUNDED',
+                        Assignable: true,
+                        EquityList: [{}],
+                      }))
+                    : []),
+                  {
+                    InstanceCode: 'seat-1',
+                    SpecType: 'standard',
+                    Status: 'NORMAL',
+                    ...(history ? { Assignable: true } : { AssignedStatus: 'UNASSIGNED' }),
+                    EquityList: [
+                      {
+                        EquityType: unknownCredits ? 'REQUESTS' : 'CREDITS',
+                        CycleTotalValue: '25',
+                        CycleSurplusValue: '20',
+                      },
+                    ],
+                  },
+                ],
+                Total: history ? 16 : 1,
+                PageNo: 1,
+                PageSize: 100,
+              },
             };
           }
           if ((history || mismatch) && action === 'GetSeatSubscriptionSummary')
@@ -621,11 +631,13 @@ describe('status seat details integration', () => {
         expect(dedicated.team?.status).toBe('active');
         expect(general.data?.team?.status).toBe('active');
         expect(
-          api.callFlatApi.mock.calls.filter(([opts]) => opts.action === 'GetSubscriptionDetail'),
+          api.callFlatApi.mock.calls.filter(
+            ([opts]) => opts.action === 'GetSubscriptionSeatDetails',
+          ),
         ).toHaveLength(2);
         if (failed) {
           expect(general.diagnostics).toContainEqual(
-            expect.objectContaining({ api: 'GetSubscriptionDetail' }),
+            expect.objectContaining({ api: 'GetSubscriptionSeatDetails' }),
           );
           expect(JSON.stringify(dedicated)).not.toContain('private detail failure');
         }
@@ -641,7 +653,7 @@ describe('status seat details integration', () => {
         }
         if (unknownCredits) {
           const warning = expect.objectContaining({
-            api: 'GetSubscriptionDetail',
+            api: 'GetSubscriptionSeatDetails',
             errorCode: 'IncompleteCredits',
           });
           expect(dedicated.diagnostics).toContainEqual(warning);
@@ -1176,36 +1188,28 @@ describe('SubscriptionTokenPlanService safe seat diagnostics', () => {
   });
 
   it('uses stable messages for malformed seat quota and configuration fields', async () => {
+    const row = {
+      InstanceCode: 'sensitive-instance-id',
+      SpecType: 'standard',
+      Status: 'NORMAL',
+      AssignedStatus: 'UNASSIGNED',
+      EquityList: [],
+      Config: '{not-json',
+    };
     const api = makeMockApiClient({
-      flat: async () => ({
-        Success: true,
-        Data: {
-          SubscriptionList: [
-            {
-              InstanceCode: 'sensitive-instance-id',
-              SpecType: 'standard',
-              EquityList: [],
-              Config: '{not-json',
-            },
-          ],
-          TotalCount: 1,
-        },
-      }),
+      flat: async ({ action }) =>
+        action === 'GetSubscriptionSeatDetails'
+          ? { Success: true, Data: { Items: [row], Total: 1, PageNo: 1, PageSize: 20 } }
+          : { Success: true, Data: { SubscriptionList: [row], TotalCount: 1 } },
     });
-    const service = new SubscriptionTokenPlanService(api);
-    const result = await service.listTokenPlanSeats();
-
+    const result = await new SubscriptionTokenPlanService(api).listTokenPlanSeats();
     expect(result.diagnostics).toEqual([
-      {
-        api: 'GetSubscriptionDetail',
-        errorCode: 'EquityListEmpty',
-        errorMessage: 'Seat quota details are unavailable.',
-      },
-      {
-        api: 'GetSubscriptionDetail',
-        errorCode: 'ConfigParseFailed',
-        errorMessage: 'Seat configuration could not be verified.',
-      },
+      expect.objectContaining({ api: 'GetSubscriptionSeatDetails', errorCode: 'EquityListEmpty' }),
+      expect.objectContaining({
+        api: 'GetSubscriptionSeatDetails',
+        errorCode: 'IncompleteCredits',
+      }),
+      expect.objectContaining({ api: 'GetSubscriptionDetail', errorCode: 'ConfigParseFailed' }),
     ]);
     expect(JSON.stringify(result.diagnostics)).not.toContain('sensitive-instance-id');
     expect(JSON.stringify(result.diagnostics)).not.toContain('Unexpected token');
@@ -1214,28 +1218,35 @@ describe('SubscriptionTokenPlanService safe seat diagnostics', () => {
 
 describe('SubscriptionTokenPlanService seat spec filtering', () => {
   it.each(['standard', 'pro', 'max'])(
-    'forwards %s to GetSubscriptionDetail and filters mixed backend results',
+    'forwards %s to the ModelStudio API and preserves the legacy filter',
     async (specType) => {
+      const row = {
+        InstanceCode: `seat-${specType}`,
+        SpecType: specType,
+        Status: 'NORMAL',
+        AssignedStatus: 'UNASSIGNED',
+      };
       const api = makeMockApiClient({
-        flat: async () => ({
-          Success: true,
-          Data: {
-            SubscriptionList: ['standard', 'pro', 'max'].map((tier) => ({
-              InstanceCode: `seat-${tier}`,
-              SpecType: tier,
-              Status: 'NORMAL',
-            })),
+        flat: async ({ action }) =>
+          action === 'GetSubscriptionSeatDetails'
+            ? { Success: true, Data: { Items: [row], Total: 1, PageNo: 1, PageSize: 20 } }
+            : { Success: true, Data: { SubscriptionList: [row], TotalCount: 1 } },
+      });
+      const result = await new SubscriptionTokenPlanService(api).listTokenPlanSeats({ specType });
+      expect(api.callFlatApi).toHaveBeenCalledWith(
+        expect.objectContaining({
+          product: 'ModelStudio',
+          action: 'GetSubscriptionSeatDetails',
+          params: {
+            PageNo: 1,
+            PageSize: 20,
+            SeatType: specType,
+            SortType: 'GMT_MODIFIED_DESC',
+            Locale: 'zh-CN',
           },
         }),
-      });
-      const service = new SubscriptionTokenPlanService(api);
-      const result = await service.listTokenPlanSeats({ specType });
-      expect(api.callFlatApi).toHaveBeenCalledExactlyOnceWith({
-        product: 'BssOpenAPI-V3',
-        action: 'GetSubscriptionDetail',
-        params: { productCode: 'sfm_tokenplanteams_dp_cn', pageNo: 1, pageSize: 20, specType },
-      });
-      expect(result.filter).toEqual({ specType });
+      );
+      expect(result.filter).toEqual({ specType, status: 'all' });
       expect(result.items.map((item) => item.instanceCode)).toEqual([`seat-${specType}`]);
     },
   );

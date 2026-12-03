@@ -9,7 +9,9 @@
  *   - Use the *.test.qianwenai.com mock domain across the suite.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { getEventListeners } from 'node:events';
 import { mockFetch, type MockFetch } from '../helpers/http-mock.js';
+import { createAbortListenerScope } from '../../src/utils/abort-listeners.js';
 
 // ── Hoisted mocks ────────────────────────────────────────────────────
 // resolveCredentials must be mockable per-test; the default returns a
@@ -371,6 +373,150 @@ describe('BaseClient.request — redirect option', () => {
       expect(init?.redirect).toBe('error');
     } finally {
       globalThis.fetch = previous;
+    }
+  });
+});
+
+interface PendingRequest {
+  signal: AbortSignal;
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
+function createPendingFetch(): { fetch: typeof fetch; requests: PendingRequest[] } {
+  const requests: PendingRequest[] = [];
+  const pendingFetch = vi.fn(
+    async (_url: string | URL, init?: RequestInit) =>
+      new Promise<Response>((resolve, reject) => {
+        const signal = init?.signal;
+        if (!signal) {
+          reject(new Error('expected an independent request signal'));
+          return;
+        }
+        const onAbort = (): void => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        requests.push({
+          signal,
+          resolve: () => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+          },
+          reject: (error) => {
+            signal.removeEventListener('abort', onAbort);
+            reject(error);
+          },
+        });
+      }),
+  ) as unknown as typeof fetch;
+  return { fetch: pendingFetch, requests };
+}
+
+describe('BaseClient.request — scoped caller cancellation', () => {
+  it('shares one caller listener while keeping concurrent HTTP signals and completion independent', async () => {
+    const previous = globalThis.fetch;
+    const pending = createPendingFetch();
+    globalThis.fetch = pending.fetch;
+    const controller = new AbortController();
+    const dispose = createAbortListenerScope(controller.signal);
+    const client = createBaseClient({ timeout: 5_000 });
+    const requests = Array.from({ length: 16 }, () =>
+      client.request({ url: URL_OK, signal: controller.signal }).catch((caught: unknown) => caught),
+    );
+    try {
+      await vi.waitFor(() => expect(pending.requests).toHaveLength(16));
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+      expect(new Set(pending.requests.map((request) => request.signal)).size).toBe(16);
+      for (const request of pending.requests) {
+        expect(request.signal).not.toBe(controller.signal);
+      }
+
+      pending.requests[0]?.resolve();
+      pending.requests[1]?.reject(new Error('backend unavailable'));
+      expect(await requests[0]).toEqual({ ok: true });
+      expect(await requests[1]).toMatchObject({
+        message: expect.stringContaining('Network request failed: backend unavailable'),
+      });
+      for (const request of pending.requests) expect(request.signal.aborted).toBe(false);
+      expect(controller.signal.aborted).toBe(false);
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+
+      const reason = new DOMException('SIGINT', 'AbortError');
+      controller.abort(reason);
+      const outcomes = await Promise.all(requests);
+      for (const outcome of outcomes.slice(2)) {
+        expect(outcome).toMatchObject({ name: 'AbortError', cause: reason });
+        expect(outcome).not.toBeInstanceOf(RequestTimeoutError);
+      }
+      for (const request of pending.requests.slice(2)) {
+        expect(request.signal.aborted).toBe(true);
+        expect(request.signal.reason).toBe(reason);
+      }
+      expect(pending.requests[0]?.signal.aborted).toBe(false);
+      expect(pending.requests[1]?.signal.aborted).toBe(false);
+      dispose();
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+    } finally {
+      controller.abort();
+      dispose();
+      await Promise.all(requests);
+      globalThis.fetch = previous;
+    }
+  });
+
+  it('keeps per-request deadlines independent and preserves the remaining caller cancellation reason', async () => {
+    vi.useFakeTimers();
+    const previous = globalThis.fetch;
+    const pending = createPendingFetch();
+    globalThis.fetch = pending.fetch;
+    const controller = new AbortController();
+    const dispose = createAbortListenerScope(controller.signal);
+    const outcomes = new Map<number, unknown>();
+    const requests = [50, 150, 5_000].map((timeout, index) =>
+      createBaseClient({ timeout })
+        .request({ url: URL_OK, signal: controller.signal })
+        .catch((caught: unknown) => caught)
+        .then((outcome) => {
+          outcomes.set(index, outcome);
+          return outcome;
+        }),
+    );
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pending.requests).toHaveLength(3);
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
+      expect(new Set(pending.requests.map((request) => request.signal)).size).toBe(3);
+
+      await vi.advanceTimersByTimeAsync(50);
+      expect(outcomes.get(0)).toBeInstanceOf(RequestTimeoutError);
+      expect(outcomes.get(0)).toMatchObject({ timeoutMs: 50 });
+      expect(outcomes.has(1)).toBe(false);
+      expect(outcomes.has(2)).toBe(false);
+      expect(pending.requests[0]?.signal.aborted).toBe(true);
+      expect(pending.requests[1]?.signal.aborted).toBe(false);
+      expect(pending.requests[2]?.signal.aborted).toBe(false);
+      expect(controller.signal.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(100);
+      expect(outcomes.get(1)).toBeInstanceOf(RequestTimeoutError);
+      expect(outcomes.get(1)).toMatchObject({ timeoutMs: 150 });
+      expect(outcomes.has(2)).toBe(false);
+      expect(pending.requests[2]?.signal.aborted).toBe(false);
+
+      const reason = new DOMException('SIGINT', 'AbortError');
+      controller.abort(reason);
+      const cancellation = await requests[2];
+      expect(cancellation).toMatchObject({ name: 'AbortError', cause: reason });
+      expect(cancellation).not.toBeInstanceOf(RequestTimeoutError);
+      expect(pending.requests[2]?.signal.reason).toBe(reason);
+      dispose();
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      controller.abort();
+      dispose();
+      await Promise.all(requests);
+      globalThis.fetch = previous;
+      vi.useRealTimers();
     }
   });
 });

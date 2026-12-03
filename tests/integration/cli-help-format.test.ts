@@ -16,6 +16,7 @@ import { parseTokenPlanSelection } from '../../src/commands/subscription/tokenpl
 import { stripAnsi, visibleWidth } from '../../src/ui/textWrap.js';
 import { buildTokenPlanListViewModel } from '../../src/view-models/subscription/tokenplan-list.js';
 import { runCommand } from './helpers.js';
+import { usesCompactHelp } from '../../src/utils/commander-helpers.js';
 
 const configPaths = vi.hoisted(() => ({ root: '' }));
 
@@ -79,7 +80,397 @@ function helpLines(stdout: string): string[] {
   return stdout.split('\n');
 }
 
+describe('billing and subscription help covers query options and defaults', () => {
+  it.each([
+    {
+      path: ['billing'],
+      required: ['billed amounts', 'PAYG details', 'outstanding balances', 'spending limits'],
+    },
+    {
+      path: ['billing', 'overview'],
+      required: [
+        'PAYG, subscription and total billed amounts',
+        'April 2025',
+        'current month',
+        'grouped by month and currency',
+        'YYYY-MM',
+      ],
+    },
+    {
+      path: ['billing', 'total-due'],
+      required: ['current account', 'grouped by currency'],
+      excluded: ['As-of', 'snapshot time', 'Issued but unpaid bills only', 'still being generated'],
+    },
+    {
+      path: ['billing', 'payg-breakdown'],
+      required: [
+        'YYYY-MM-DD',
+        'YYYY-MM',
+        'Service name or commodity code',
+        'e.g. "Model Inference"',
+        'names ignore case',
+        'Base model name',
+        'e.g. qwen3.8-max',
+        'last 12 months',
+        'last 30 days or the current month, including today',
+        'Default range: this month',
+        'Daily details include the first day of this month through today',
+        'Default end: this month / today',
+        'Asia/Shanghai',
+        'Day: fetch only the requested page.',
+        'Month: group bills by service and model before paginating.',
+        'default: 20',
+      ],
+      excluded: [
+        'totals include all matches',
+        'Supported service names:',
+        'filter records before monthly aggregation',
+        '6 days ago',
+        'six days ago',
+      ],
+    },
+    {
+      path: ['billing', 'limit'],
+      required: [
+        'PAYG spending limit',
+        'alert threshold',
+        'excludes any charges generated from subscriptions',
+      ],
+    },
+    {
+      path: ['billing', 'balance', 'summary'],
+      required: [
+        'cash, credit, refund ledger',
+        'current/prior uncleared amounts',
+        'current/prior uncleared amounts',
+      ],
+    },
+    {
+      path: ['billing', 'summary'],
+      required: ['deprecated', 'use `billing overview` instead'],
+    },
+    {
+      path: ['billing', 'breakdown'],
+      required: ['deprecated', 'use `billing payg-breakdown` instead'],
+    },
+    {
+      path: ['subscription', 'orders'],
+      required: [
+        "expand an order's details",
+        'order creation time, not payment time',
+        'last 12 months',
+        'Asia/Shanghai',
+        'last 30 days, including today',
+        'no default date restriction',
+        'Allowed values:',
+        'requires --order-id',
+        'default: 20',
+      ],
+    },
+    {
+      path: ['subscription', 'tokenplan', 'seats'],
+      required: [
+        'Team Token Plan seats, assignments and remaining Credits',
+        'current and historical seats',
+        '--assignment',
+        '--member-id',
+        'default: 20',
+        'default: table',
+        'does not assign or revoke seats',
+      ],
+      excluded: ['--subscription-id', '--spec-type'],
+    },
+    {
+      path: ['subscription', 'tokenplan', 'addons', 'list'],
+      required: [
+        '--edition',
+        'Individual accepts active or all; both show active add-ons',
+        'Allowed values: active, expired, refunded, all',
+        'default: 10',
+        'parent subscription',
+        'Parent and add-ons have independent statuses and end times',
+      ],
+      excluded: ['used_up', 'cancelled'],
+    },
+  ])(
+    'shows accurate scope, defaults and constraints for $path',
+    async ({ path, required, excluded }) => {
+      const result = await runCommand([...path, '--help']);
+      const help = stripAnsi(result.stdout).replace(/\s+/g, ' ');
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe('');
+      for (const text of required) expect(help).toContain(text);
+      for (const text of excluded ?? []) expect(help).not.toContain(text);
+      expect(help).not.toMatch(/[\p{Script=Han}]/u);
+      if (path.join(' ') === 'subscription orders') {
+        expect(help).not.toContain('Examples:');
+        expect(help).toContain('--order-id <id>');
+      }
+    },
+  );
+
+  it.each([60, 120])(
+    'keeps a brief PAYG introduction and parameter guidance with its flags at %i columns',
+    async (columns) => {
+      setTerminalColumns(columns);
+      const result = await runCommand(['billing', 'payg-breakdown', '--help']);
+      const help = stripAnsi(result.stdout);
+      const intro = help
+        .split('Flags:')[0]!
+        .split('\n\n')
+        .filter((part) => part.trim());
+      expect(intro).toHaveLength(2);
+      const description = intro[1]!.replace(/\s+/g, ' ').trim();
+      expect(description).toBe('Show monthly PAYG bills or daily charge items.');
+      expect(help).not.toContain('Totals cover the consumption details');
+      expect(help).not.toContain('Settlement timing and precision');
+
+      const flags = help.split('Flags:')[1]!.split('Examples:')[0]!;
+      const entries = flags.split(/\n(?= {4}--)/);
+      const flagDescription = (name: string) =>
+        entries.find((entry) => entry.trimStart().split(/\s/)[0] === name)!.replace(/\s+/g, ' ');
+      expect(flagDescription('--granularity')).toContain(
+        'Aggregation granularity (required for bills)',
+      );
+      expect(flagDescription('--granularity')).toContain('Allowed values: month, day');
+      expect(flagDescription('--from')).toContain('Start date, inclusive (YYYY-MM / YYYY-MM-DD)');
+      expect(flagDescription('--to')).toContain('End date, inclusive (YYYY-MM / YYYY-MM-DD)');
+      const dateRules = help.split('Date range:')[1]!.replace(/\s+/g, ' ');
+      expect(dateRules).toContain(
+        'Day: YYYY-MM-DD, last 30 days or the current month, including today',
+      );
+      expect(dateRules).toContain('Default range: this month');
+      expect(dateRules).toContain(
+        'Daily details include the first day of this month through today',
+      );
+      expect(dateRules).toContain('Default end: this month / today');
+      expect(flagDescription('--service')).toContain('e.g. "Model Inference"');
+      expect(flagDescription('--service')).not.toContain('qwen-plus');
+      expect(flagDescription('--model')).toContain('e.g. qwen3.8-max');
+      expect(flagDescription('--model')).not.toContain('Model Inference');
+      expect(flagDescription('--fee-type')).toContain('checked against available values');
+      expect(flagDescription('--fee-type')).toContain('day only');
+      expect(flagDescription('--fee-type')).not.toContain('Allowed values:');
+      expect(flagDescription('--list-filter-values')).toContain('use alone with --format');
+      expect(help.split('Filter values:')[1]!.replace(/\s+/g, ' ')).toContain(
+        'without granularity, dates, filters or pagination flags',
+      );
+      expect(help.split('Examples:')[1]!.match(/billing payg-breakdown/g)).toHaveLength(2);
+      for (const line of helpLines(help))
+        expect(visibleWidth(line)).toBeLessThanOrEqual(
+          Math.min(MAX_HELP_WIDTH, columns - HELP_RIGHT_MARGIN),
+        );
+    },
+  );
+});
+
+describe('billing and subscription help layout and format options', () => {
+  it.each([
+    ['billing', 'overview'],
+    ['billing', 'total-due'],
+    ['billing', 'payg-breakdown'],
+    ['billing', 'limit'],
+    ['billing', 'balance', 'summary'],
+    ['billing', 'summary'],
+    ['billing', 'breakdown'],
+    ['subscription', 'orders'],
+    ['subscription', 'tokenplan', 'seats'],
+    ['subscription', 'tokenplan', 'addons', 'list'],
+  ])(
+    '%j uses consistent format options and narrow help layout while preserving the actual default',
+    async (...path) => {
+      const program = createProgram();
+      let command = program;
+      for (const name of path) command = command.commands.find((item) => item.name() === name)!;
+      expect(usesCompactHelp(command)).toBe(true);
+      const format = command.options.find((option) => option.long === '--format')!;
+      expect(format.description).toContain('Allowed values: table, json, text, auto');
+      expect(format.description).toContain(
+        path.join(' ') === 'subscription tokenplan seats' ? 'default: table' : 'default: auto',
+      );
+      for (const width of [40, 60, 120]) {
+        setTerminalColumns(width);
+        const result = await runCommand([...path, '--help']);
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe('');
+        for (const line of helpLines(stripAnsi(result.stdout)))
+          expect(visibleWidth(line)).toBeLessThanOrEqual(
+            Math.min(MAX_HELP_WIDTH, width - HELP_RIGHT_MARGIN),
+          );
+      }
+    },
+  );
+  it('new filter discovery and refund are documented without redefining old period semantics', async () => {
+    const payg = stripAnsi(
+      (await runCommand(['billing', 'payg-breakdown', '--help'])).stdout,
+    ).replace(/\s+/g, ' ');
+    expect(payg).toContain('--list-filter-values <dimension>');
+    for (const dimension of ['service', 'model', 'api-key', 'production-step', 'fee-type'])
+      expect(payg).toContain(dimension);
+    for (const retired of ['--list-fee-types', '--detail', '--group-by'])
+      expect(payg).not.toContain(retired);
+    const orders = stripAnsi(
+      (await runCommand(['subscription', 'orders', '--help'])).stdout,
+    ).replace(/\s+/g, ' ');
+    expect(orders).toContain('purchase, renew, upgrade, refund');
+    expect(orders).not.toContain('--subscription-name');
+    expect(orders).not.toContain('Examples:');
+    expect(orders).toContain('--type refund cannot be combined with --payment-status paid');
+    const old = stripAnsi((await runCommand(['billing', 'breakdown', '--help'])).stdout).replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(old).toContain('Date preset or month (YYYY-MM)');
+    expect(old).toContain('this-week');
+    expect(old).toContain('this-month');
+    expect(old).toContain('Top N rows');
+  });
+});
+
+describe('deprecated commands are listed after their replacements', () => {
+  it('orders billing subcommands so the deprecated pair comes last', async () => {
+    const result = await runCommand(['billing', '--help']);
+    expect(result.exitCode).toBe(0);
+    const help = stripAnsi(result.stdout);
+    const section = help.split('Subcommands:')[1]!.split('Flags:')[0]!;
+    const lines = helpLines(section);
+    const lineOf = (name: string) =>
+      lines.findIndex((line) => new RegExp(`^\\s+${name}\\s`).test(line));
+    const positions = [
+      'overview',
+      'total-due',
+      'payg-breakdown',
+      'limit',
+      'balance',
+      'breakdown',
+      'summary',
+    ].map(lineOf);
+    for (const position of positions) expect(position).toBeGreaterThan(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+});
+
 describe('help width stays inside the terminal', () => {
+  it.each([60, 120])(
+    'keeps date flags concise and shared date rules complete at %i columns',
+    async (columns) => {
+      setTerminalColumns(columns);
+      const result = await runCommand(['subscription', 'orders', '--help']);
+      expect(result.exitCode).toBe(0);
+      expect(result.stderr).toBe('');
+      const help = stripAnsi(result.stdout);
+      const dateRules = help.split('Date range:')[1]!.replace(/\s+/g, ' ');
+      expect(dateRules).toContain('order creation time, not payment time (Asia/Shanghai)');
+      expect(dateRules).toContain(
+        'Default: last 30 days, including today, unless a date or --order-id is supplied',
+      );
+      expect(dateRules).toContain('last 12 months only; no future dates; --from <= --to');
+
+      const flags = help.split('Flags:')[1]!.split('Examples:')[0]!;
+      const entries = flags.split(/\n(?= {4}--)/);
+      for (const [flag, description] of [
+        ['--from', 'Start date, inclusive (YYYY-MM-DD)'],
+        ['--to', 'End date, inclusive (YYYY-MM-DD)'],
+      ]) {
+        const entry = entries.find((candidate) => candidate.trimStart().startsWith(`${flag} `))!;
+        expect(entry.replace(/\s+/g, ' ').trim()).toBe(`${flag} <date> ${description}`);
+        expect(entry.trimEnd().split('\n').length).toBeLessThanOrEqual(columns === 120 ? 1 : 2);
+      }
+      for (const line of helpLines(help)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(
+          Math.min(MAX_HELP_WIDTH, columns - HELP_RIGHT_MARGIN),
+        );
+      }
+      for (const [command, token, start, end] of [
+        [
+          'overview',
+          'YYYY-MM',
+          'First billing month, inclusive (default: current month)',
+          'Last billing month, inclusive (default: current month)',
+        ],
+        [
+          'payg-breakdown',
+          'date',
+          'Start date, inclusive (YYYY-MM / YYYY-MM-DD)',
+          'End date, inclusive (YYYY-MM / YYYY-MM-DD)',
+        ],
+      ]) {
+        const result = await runCommand(['billing', command, '--help']);
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe('');
+        const text = stripAnsi(result.stdout);
+        const entries = text
+          .split('Flags:')[1]!
+          .split('Examples:')[0]!
+          .split(/\n(?= {4}--)/);
+        for (const [flag, description] of [
+          ['--from', start],
+          ['--to', end],
+        ]) {
+          const entry = entries.find((candidate) => candidate.trimStart().startsWith(`${flag} `))!;
+          expect(entry.replace(/\s+/g, ' ').trim()).toBe(`${flag} <${token}> ${description}`);
+          expect(entry.trimEnd().split('\n').length).toBeLessThanOrEqual(2);
+        }
+        const rules = text
+          .split(command === 'overview' ? 'Notes:' : 'Date range:')[1]!
+          .replace(/\s+/g, ' ');
+        if (command === 'overview') {
+          expect(text.match(/^ {4}- /gm)).toHaveLength(3);
+          expect(rules).toContain('April 2025');
+          expect(rules).toContain('start month must not be later than the end month');
+          expect(rules).toContain('Zero is 0.00; unavailable is null');
+        } else {
+          expect(rules).toContain('Asia/Shanghai');
+          expect(rules).toContain('last 12 months');
+          expect(rules).toContain('Default range: this month');
+          expect(rules).toContain(
+            'Daily details include the first day of this month through today',
+          );
+          expect(rules).toContain('Default end: this month / today');
+        }
+      }
+    },
+  );
+
+  it.each([40, 60, 120])(
+    'keeps shared enum help complete and within %i columns',
+    async (columns) => {
+      setTerminalColumns(columns);
+      const cases = [
+        ['billing', 'overview'],
+        ['billing', 'payg-breakdown'],
+        ['subscription', 'orders'],
+        ['subscription', 'tokenplan', 'seats'],
+        ['subscription', 'tokenplan', 'addons', 'list'],
+        ['billing', 'total-due'],
+      ];
+      for (const path of cases) {
+        const result = await runCommand([...path, '--help']);
+        expect(result.exitCode).toBe(0);
+        expect(result.stderr).toBe('');
+        const help = stripAnsi(result.stdout);
+        for (const line of helpLines(help)) {
+          expect(visibleWidth(line), `${path.join(' ')}: ${line}`).toBeLessThanOrEqual(
+            Math.min(MAX_HELP_WIDTH, columns - HELP_RIGHT_MARGIN),
+          );
+        }
+        if (path.join(' ') === 'subscription orders')
+          expect(help).not.toContain('individual_addon');
+      }
+    },
+  );
+
+  it('keeps short order enums compact and removes duplicate values from descriptions', async () => {
+    setTerminalColumns(120);
+    const result = await runCommand(['subscription', 'orders', '--help']);
+    const flags = stripAnsi(result.stdout).split('Flags:')[1]!.split('Date range:')[0]!;
+    expect(flags).toContain('Allowed values: purchase, renew, upgrade');
+    expect(flags).toContain('Allowed values: paid, unpaid, canceled');
+    expect(flags).toContain('Allowed values: table, json, text, auto');
+    expect(flags.match(/purchase/g)).toHaveLength(1);
+    expect(flags.replace(/\s+/g, ' ')).toContain('paid excludes refunds');
+  });
+
   it('wraps root help to a narrow terminal without crossing its right edge', async () => {
     setTerminalColumns(40);
     const r = await runCommand(['--help']);
@@ -123,8 +514,107 @@ describe('help width stays inside the terminal', () => {
   });
 });
 
+describe('help for command-specific flags', () => {
+  it.each([
+    {
+      path: ['audio', 'transcribe'],
+      required: [
+        'Native request body passthrough (tier 3)',
+        'parameters.format is auto-inferred from the audio URL for Qwen models',
+      ],
+    },
+    {
+      path: ['music', 'generate'],
+      required: ['Wait for the whole response in one blocking request instead of streaming (SSE)'],
+    },
+    {
+      path: ['support', 'create'],
+      required: ['Issue description for non-interactive ticket creation (max 2000 chars)'],
+    },
+    {
+      path: ['support', 'rate'],
+      required: ['Satisfaction rating: 0=不满意, 1=一般, 2=满意. Omit to enter interactive mode.'],
+    },
+    {
+      path: ['billing', 'balance', 'recharge'],
+      required: [
+        'Payment channel for terminal recharge (supported: alipay; requires --amount)',
+        'Recharge amount in CNY, with at most two decimal places (requires --channel)',
+      ],
+    },
+    {
+      path: ['billing', 'balance', 'recharge', 'result'],
+      required: [
+        'Poll until terminal status; optionally set a positive timeout in seconds (default: 7200)',
+      ],
+    },
+    {
+      path: ['subscription', 'tokenplan', 'list'],
+      required: [
+        'Edition to display: all, individual, team (default: all)',
+        'Individual: monthly, quarterly, yearly. Team: monthly, yearly (default: monthly)',
+      ],
+    },
+    {
+      path: ['subscription', 'tokenplan', 'status'],
+      required: ['Edition to display: all, individual, team (default: all)'],
+    },
+    {
+      path: ['subscription', 'tokenplan', 'purchase'],
+      required: ['Output format: table, json, text', '(default: auto)'],
+    },
+    {
+      path: ['billing', 'breakdown'],
+      required: [
+        'Aggregation granularity (default: month)',
+        'Group by model or API Key (default: model)',
+        'Date preset or month (YYYY-MM)',
+      ],
+    },
+    {
+      path: ['billing', 'summary'],
+      required: ['Filter by charge type (default: all)'],
+    },
+    { path: ['subscription', 'status'], required: ['Filter by plan: token'] },
+    {
+      path: ['billing', 'balance', 'summary'],
+      required: [
+        'Output format (default: auto)',
+        'Allowed values: table, json, text, auto',
+        'Insufficient balance may affect your service. You can run qianwen billing balance recharge to top up.',
+      ],
+    },
+    {
+      path: ['billing', 'balance', 'recharge-history'],
+      required: ['Output format: table, json, text (default: auto)'],
+    },
+    {
+      path: ['billing', 'limit'],
+      required: ['Output format (default: auto)', 'Allowed values: table, json, text, auto'],
+    },
+  ])('preserves original guidance and layout for $path', async ({ path, required }) => {
+    setTerminalColumns(120);
+    const result = await runCommand([...path, '--help']);
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr).toBe('');
+    const help = stripAnsi(result.stdout).replace(/\s+/g, ' ');
+    for (const text of required) expect(help).toContain(text);
+    let command = createProgram();
+    for (const name of path) command = command.commands.find((child) => child.name() === name)!;
+    expect(command).toBeDefined();
+    const updated = [
+      'billing breakdown',
+      'billing summary',
+      'billing balance summary',
+      'billing limit',
+    ].includes(path.join(' '));
+    expect(usesCompactHelp(command)).toBe(updated);
+    if (!updated && !path.includes('purchase')) expect(help).not.toContain('Allowed values:');
+  });
+});
+
 describe('Token Plan purchase help', () => {
-  it('S01 and S02 help register their flags, examples and edition scope without business requests', async () => {
+  it('shows Token Plan list and status flags, examples and edition scope in help', async () => {
     const list = await runCommand(['subscription', 'tokenplan', 'list', '--help']);
     expect(list.exitCode).toBe(0);
     expect(list.stdout).toContain('--include-models');
@@ -165,7 +655,7 @@ describe('Token Plan purchase help', () => {
       message: "error: unknown option '--include-harness'",
     });
   });
-  it('matches the PRD content and section order', async () => {
+  it('shows purchase options and examples in the expected section order', async () => {
     const result = await runCommand(['subscription', 'tokenplan', 'purchase', '--help']);
 
     expect(result.exitCode).toBe(0);

@@ -397,13 +397,13 @@ describe('transformUsageLimit', () => {
       status: 'unknown',
       limitAmount: null,
       currency: 'CNY',
-      alertThreshold: '0',
+      alertThreshold: null,
     });
     expect(transformUsageLimit(undefined)).toEqual({
       status: 'unknown',
       limitAmount: null,
       currency: 'CNY',
-      alertThreshold: '0',
+      alertThreshold: null,
     });
   });
 
@@ -435,10 +435,22 @@ describe('transformUsageLimit', () => {
     );
   });
 
-  it('treats empty string LimitAmount and AlertThreshold as null/"0"', () => {
+  it('keeps empty LimitAmount and AlertThreshold unknown', () => {
     const out = transformUsageLimit({ Status: 'active', LimitAmount: '', AlertThreshold: '' });
     expect(out.limitAmount).toBeNull();
-    expect(out.alertThreshold).toBe('0');
+    expect(out.alertThreshold).toBeNull();
+  });
+
+  it.each([undefined, null, '', '   '])('does not invent a zero threshold for %s', (value) => {
+    expect(
+      transformUsageLimit({ Status: 'INACTIVE', AlertThreshold: value }).alertThreshold,
+    ).toBeNull();
+  });
+
+  it.each([0, '0', '80', 80])('preserves an explicitly returned threshold %s', (value) => {
+    expect(transformUsageLimit({ Status: 'INACTIVE', AlertThreshold: value }).alertThreshold).toBe(
+      String(value),
+    );
   });
 
   it('handles a missing Receivers field gracefully', () => {

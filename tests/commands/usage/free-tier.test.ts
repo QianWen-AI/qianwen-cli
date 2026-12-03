@@ -7,7 +7,14 @@ import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-
 const holder: { client: ApiClient } = { client: makeMockApiClient() };
 
 const { renderInteractiveSpy } = vi.hoisted(() => ({
-  renderInteractiveSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderInteractiveSpy:
+    vi.fn<
+      (
+        el: import('react').ReactElement<
+          import('../../../src/ui/InteractiveTable.js').InteractiveTableProps
+        >,
+      ) => Promise<void>
+    >(),
 }));
 
 vi.mock('../../../src/api/client.js', () => ({

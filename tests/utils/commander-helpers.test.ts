@@ -1,12 +1,86 @@
 import { describe, it, expect } from 'vitest';
 import { Command, Option } from 'commander';
+import { formatAllowedValuesHelp, formatHelpEntry } from '../../src/ui/help.js';
 import {
   addCommandErrorSupplement,
   getCommandArgs,
   getCommandErrorSupplement,
+  setAllowedValuesHelp,
+  usesCompactHelp,
   extractCommandTree,
   setCommandHidden,
 } from '../../src/utils/commander-helpers.js';
+
+describe('Allowed values help', () => {
+  it('keeps enum values under their own flags without changing choices or hidden flags', () => {
+    const root = new Command('billing');
+    const leaf = root
+      .command('query')
+      .option('--type <type>', 'Type filter')
+      .option('--format <fmt>', 'Output format');
+    const hidden = new Option('--legacy <type>', 'Legacy').hideHelp();
+    leaf.addOption(hidden);
+    setAllowedValuesHelp(root, {
+      'billing query': { '--type': ['month', 'day'], '--legacy': ['old'] },
+    });
+    setAllowedValuesHelp(root, { 'billing query': { '--type': ['month', 'day'] } });
+    expect(leaf.options[0].description).toBe('Type filter\nAllowed values: month, day');
+    expect(leaf.options[1].description).toBe(
+      'Output format\nAllowed values: table, json, text, auto',
+    );
+    expect(leaf.options[0].argChoices).toBeUndefined();
+    expect(hidden.description).toBe('Legacy');
+  });
+
+  it('uses compact short enums but lists long identifiers individually', () => {
+    expect(formatAllowedValuesHelp(['purchase', 'renew', 'upgrade'])).toBe(
+      'Allowed values: purchase, renew, upgrade',
+    );
+    const values = ['individual', 'individual_addon', 'team', 'team_addon'];
+    expect(formatAllowedValuesHelp(values)).toBe(
+      'Allowed values:\n  individual\n  individual_addon\n  team\n  team_addon',
+    );
+    expect(formatAllowedValuesHelp(['token_plan_individual_standard'])).toBe(
+      'Allowed values:\n  token_plan_individual_standard',
+    );
+    expect(formatAllowedValuesHelp(['service,model'])).toBe('Allowed values: service,model');
+    expect(formatAllowedValuesHelp([])).toBe('');
+  });
+
+  it('preserves choices validation and already documented lists', () => {
+    const command = new Command('query').exitOverride().configureOutput({ writeErr: () => {} });
+    const option = new Option('--type <type>', 'Type filter').choices(['month', 'day']);
+    command.addOption(option);
+    command.option('--legacy <type>', 'Legacy\nAllowed values: old');
+    setAllowedValuesHelp(command, { query: { '--legacy': ['replacement'] } });
+    expect(option.argChoices).toEqual(['month', 'day']);
+    expect(option.description).toBe('Type filter\nAllowed values: month, day');
+    expect(command.options[1].description).toBe('Legacy\nAllowed values: old');
+    expect(() => command.parse(['node', 'query', '--type', 'invalid'])).toThrow(
+      'Allowed choices are month, day',
+    );
+    command.parse(['node', 'query', '--type', 'day']);
+    expect(command.opts().type).toBe('day');
+  });
+
+  it('keeps nested option descriptions indented below their names in narrow help', () => {
+    expect(
+      formatHelpEntry('  --auto-renew', 30, 'Renew automatically', '  ', 57, undefined, true),
+    ).toEqual(['    --auto-renew', '      Renew automatically']);
+  });
+
+  it('changes only explicitly scoped commands and leaves existing siblings untouched', () => {
+    const root = new Command('billing');
+    const legacy = root.command('legacy').option('--format <fmt>', 'Existing output format');
+    const query = root.command('query').option('--format <fmt>', 'Output format');
+    setAllowedValuesHelp(root, { 'billing query': {} });
+    expect(usesCompactHelp(root)).toBe(false);
+    expect(usesCompactHelp(legacy)).toBe(false);
+    expect(usesCompactHelp(query)).toBe(true);
+    expect(legacy.options[0].description).toBe('Existing output format');
+    expect(query.options[0].description).toContain('Allowed values: table, json, text, auto');
+  });
+});
 
 // getCommandArgs must read positional arguments from commander's PUBLIC
 // `registeredArguments` array, never the private `_args` field. In a production
@@ -47,10 +121,7 @@ describe('getCommandArgs', () => {
     expect(getCommandArgs(cmd)).toEqual([]);
   });
 
-  // H-4: the help formatter renders an `Arguments:` block keyed off each
-  // positional argument's description. getCommandArgs must therefore surface the
-  // description text registered via `.argument(name, description)`, alongside the
-  // existing name()/required fields it already exposes.
+  // The help formatter uses positional argument descriptions in its `Arguments:` section.
   it('exposes the description registered for a positional argument', () => {
     const cmd = new Command().argument('[message...]', 'User prompt, piped stdin prepended');
 

@@ -46,7 +46,11 @@ export function subscriptionTokenPlanPaymentResultAction(cmd: Command) {
     const unregister = registerCommandInterrupt(cancel);
     let result: TokenPlanPaymentResult | undefined;
     try {
-      if (typeof orderId !== 'string' || !/^[1-9]\d*$/u.test(orderId)) {
+      if (
+        typeof orderId !== 'string' ||
+        orderId.trim() !== orderId ||
+        !/^[1-9]\d*$/u.test(orderId)
+      ) {
         throw invalidArgError('order-id must be a positive decimal integer.');
       }
       ensureAuthenticated();

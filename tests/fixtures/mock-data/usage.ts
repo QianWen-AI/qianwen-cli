@@ -1,5 +1,3 @@
-import type { UsageSummaryResponse, UsageBreakdownResponse } from '../../../src/types/usage.js';
-
 // Mock summary data - the 3-section usage view
 export const mockUsageSummary = {
   period: { from: '2026-04-01', to: '2026-04-07' },

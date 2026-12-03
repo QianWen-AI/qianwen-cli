@@ -8,7 +8,7 @@ import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-
 const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({

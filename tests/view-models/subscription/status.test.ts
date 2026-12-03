@@ -163,7 +163,7 @@ describe('buildSubscriptionStatusViewModel', () => {
     )?.fields;
     expect(individualFields).toContainEqual({
       label: 'End At',
-      value: '2026-09-27 19:00:00 (Asia/Shanghai)',
+      value: '2026-09-27 19:00:00',
     });
     expect(individualFields).toContainEqual({ label: 'Remaining Days', value: '12' });
     expect(individualFields).not.toContainEqual(expect.objectContaining({ label: 'Period' }));
@@ -476,6 +476,79 @@ describe('buildSubscriptionStatusViewModel', () => {
   });
 });
 
+describe.each([
+  {
+    scenario: 'unfiltered',
+    filter: { specType: null },
+    expected: 'seat-type=all',
+  },
+  {
+    scenario: 'filtered by seat type',
+    filter: { specType: 'standard' },
+    expected: 'seat-type=standard',
+  },
+  {
+    scenario: 'combined filters',
+    filter: {
+      specType: 'pro',
+      assignment: 'assigned',
+      memberId: '200012345678901234567890',
+    },
+    expected: 'seat-type=pro · assignment=assigned · member-id=200012345678901234567890',
+  },
+] as const)('Token Plan seats filter labels: $scenario', ({ filter, expected }) => {
+  it.each(['text', 'tui'] as const)(
+    '%s shows the supplied parameter and filter value without changing JSON or input',
+    (format) => {
+      const source: Parameters<typeof buildTokenPlanSeatsViewModel>[0] = {
+        page: { current: 1, size: 20, total: 0 },
+        filter,
+        items: [],
+        diagnostics: [],
+      };
+      const before = structuredClone(source);
+      const vm = buildTokenPlanSeatsViewModel(source, format);
+
+      expect(vm.header?.filter?.split(' · ').sort()).toEqual(
+        [...expected.split(' · '), 'status=all'].sort(),
+      );
+      expect(vm.filter).toEqual(before.filter);
+      expect(buildTokenPlanSeatsViewModel(source, 'json').filter).toEqual(before.filter);
+      expect(source).toEqual(before);
+    },
+  );
+});
+
+describe('Token Plan seats status filter display', () => {
+  // Preserve the selected seat status in JSON and human-readable filters.
+  it.each(['active', 'expired', 'refunded', 'all'] as const)(
+    'preserves status=%s with combined filters',
+    (status) => {
+      const source: Parameters<typeof buildTokenPlanSeatsViewModel>[0] = {
+        page: { current: 1, size: 20, total: 0 },
+        filter: { specType: 'pro', status, assignment: 'assigned', memberId: 'member-full-id' },
+        items: [],
+        diagnostics: [],
+      };
+      const before = structuredClone(source);
+      for (const format of ['text', 'tui'] as const) {
+        const vm = buildTokenPlanSeatsViewModel(source, format);
+        expect(vm.header?.filter?.split(' · ').sort()).toEqual(
+          [
+            'seat-type=pro',
+            `status=${status}`,
+            'assignment=assigned',
+            'member-id=member-full-id',
+          ].sort(),
+        );
+        expect(vm.filter).toEqual(before.filter);
+      }
+      expect(buildTokenPlanSeatsViewModel(source, 'json').filter).toEqual(before.filter);
+      expect(source).toEqual(before);
+    },
+  );
+});
+
 describe('Token Plan human-readable diagnostics', () => {
   const diagnostic: SubscriptionDiagnostic = {
     api: 'internal/tokenplan/api/path',
@@ -539,7 +612,7 @@ describe('Token Plan status date display', () => {
 
     expect(vm.editionSections[0]?.fields.some((field) => field.label === 'Period')).toBe(false);
     expect(vm.editionSections[0]?.fields.find((field) => field.label === 'End At')?.value).toBe(
-      '2026-10-16 00:00:00 (Asia/Shanghai)',
+      '2026-10-16 00:00:00',
     );
   });
 });

@@ -44,11 +44,11 @@ function makeStubBaseClient(): StubBaseClient {
     setError(e) {
       error = e;
     },
-    request: vi.fn(async <T>(opts: RequestOptions): Promise<T> => {
+    request: async <T>(opts: RequestOptions): Promise<T> => {
       calls.push(opts);
       if (error) throw error;
       return response as unknown as T;
-    }),
+    },
   };
   return stub;
 }
@@ -373,11 +373,11 @@ describe('ApiClient.callCsDataApi', () => {
     let attempt = 0;
     const response = makeCsDataSuccessResponse();
     const base: BaseClient = {
-      request: vi.fn(async <T>(options: RequestOptions): Promise<T> => {
+      request: async <T>(options: RequestOptions): Promise<T> => {
         calls.push(options);
         if (attempt++ === 0) throw new Error('Network request failed: fetch failed');
         return response as T;
-      }),
+      },
     };
     const client = createApiClient({ baseClient: base });
 
@@ -396,13 +396,13 @@ describe('ApiClient.callCsDataApi', () => {
     let attempt = 0;
     const response = makeCsDataSuccessResponse();
     const base: BaseClient = {
-      request: vi.fn(async <T>(options: RequestOptions): Promise<T> => {
+      request: async <T>(options: RequestOptions): Promise<T> => {
         calls.push(options);
         if (attempt++ === 0) {
           throw new RequestTimeoutError(1_000, 'https://cs-data.test.qianwenai.com');
         }
         return response as T;
-      }),
+      },
     };
     const client = createApiClient({ baseClient: base });
 

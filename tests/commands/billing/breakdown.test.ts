@@ -7,7 +7,11 @@ import type {
   ConsumeBreakdownByPeriods,
   ConsumeBreakdownOptions,
 } from '../../../src/types/billing-extra.js';
-import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-mock.js';
+import {
+  renderInkForTest,
+  clearRenderedFrames,
+  renderedFrames,
+} from '../../helpers/ink-render-mock.js';
 
 // Typed mock signatures matching BillingService methods so that
 // `spy.mock.calls[0][0]` carries the real options type in assertions.
@@ -17,7 +21,7 @@ type BreakdownByPeriodsFn = (opts: ConsumeBreakdownOptions) => Promise<ConsumeBr
 const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({
@@ -30,13 +34,20 @@ vi.mock('../../../src/ui/spinner.js', () => ({
   withSpinner: async (_label: string, fn: () => Promise<unknown>) => fn(),
   clearSpinnerLine: () => {},
 }));
-vi.mock('../../../src/ui/render.js', () => ({
+vi.mock('../../../src/ui/render.js', async () => ({
+  AltScreenContext: (await import('react')).createContext(false),
   renderWithInk: renderWithInkSpy,
   renderWithInkSync: renderWithInkSpy,
   renderInteractive: renderWithInkSpy,
 }));
+vi.mock('ink', async () => ({
+  ...(await vi.importActual<typeof import('ink')>('ink')),
+  // Command rendering asserts the reminder; keyboard behavior has its own UI suite.
+  useInput: () => {},
+}));
 
 import { billingBreakdownAction } from '../../../src/commands/billing/breakdown.js';
+import { billingBreakdownNote } from '../../../src/commands/billing/deprecation.js';
 
 function build(program: import('commander').Command) {
   const billing = program.command('billing');
@@ -48,7 +59,7 @@ function build(program: import('commander').Command) {
     .option('--to <date>')
     .option('--period <preset>')
     .option('--charge-type <type>', '', 'all')
-    .option('--top <n>', '', (v) => parseInt(v, 10), 10)
+    .option('--top <n>', '', '10')
     .option('--format <fmt>');
   breakdown.action(billingBreakdownAction(breakdown));
 }
@@ -89,6 +100,155 @@ const sampleByPeriods: ConsumeBreakdownByPeriods = {
 };
 
 describe('billing breakdown command', () => {
+  it.each([
+    ['2026-05-31', undefined],
+    ['2026-06-01', 4],
+  ] as const)('checks the inclusive 31-day boundary ending %s', async (to, exitCode) => {
+    const { ensureAuthenticated } = await import('../../../src/auth/credentials.js');
+    vi.mocked(ensureAuthenticated).mockClear();
+    const spy = vi.fn<BreakdownByPeriodsFn>(async () => sampleByPeriods);
+    holder.services = makeMockServices({ billingService: { getConsumeBreakdownByPeriods: spy } });
+    const result = await runCommand(build, [
+      'billing',
+      'breakdown',
+      '--granularity',
+      'day',
+      '--from',
+      '2026-05-01',
+      '--to',
+      to,
+      '--format',
+      'json',
+    ]);
+    expect(result.exitCode).toBe(exitCode);
+    if (exitCode) {
+      expect(result.stdout).toBe('');
+      expect(result.stderr).toContain('Time range cannot exceed 31 days');
+      expect(ensureAuthenticated).not.toHaveBeenCalled();
+      expect(spy).not.toHaveBeenCalled();
+    } else expect(spy).toHaveBeenCalledOnce();
+  });
+  it.each(['json', 'text', 'table'])(
+    'rejects malformed values before authentication (%s)',
+    async (format) => {
+      const { ensureAuthenticated } = await import('../../../src/auth/credentials.js');
+      const single = vi.fn<BreakdownFn>(async () => sample);
+      const multi = vi.fn<BreakdownByPeriodsFn>(async () => sampleByPeriods);
+      holder.services = makeMockServices({
+        billingService: { getConsumeBreakdown: single, getConsumeBreakdownByPeriods: multi },
+      });
+      for (const flags of [
+        ...[
+          '1.5',
+          '1.0',
+          'abc',
+          '1abc',
+          '1e2',
+          '0x10',
+          '',
+          ' ',
+          ' 1',
+          '1 ',
+          '1\n',
+          '9007199254740993',
+        ].map((value) => ['--top', value]),
+        ['--granularity', ''],
+        ['--granularity', 'hour'],
+        ['--charge-type', ''],
+        ['--charge-type', 'constructor'],
+        ['--group-by', ''],
+        ['--period', ''],
+        ['--period', '2026-04\n'],
+        ['--period', 'bad', '--from', '2026-04'],
+        ['--from', ''],
+        ['--to', ''],
+        ['--from', '2026-04\n'],
+        ['--granularity', 'day', '--from', '2026-04-31', '--to', '2026-05-01'],
+        ['--from', '2026-05', '--to', '2026-04'],
+      ]) {
+        vi.mocked(ensureAuthenticated).mockClear();
+        const result = await runCommand(build, [
+          'billing',
+          'breakdown',
+          ...flags,
+          '--format',
+          format,
+        ]);
+        expect(result.exitCode, JSON.stringify(flags)).toBe(4);
+        expect(result.stdout).toBe('');
+        expect(ensureAuthenticated).not.toHaveBeenCalled();
+        expect(single).not.toHaveBeenCalled();
+        expect(multi).not.toHaveBeenCalled();
+        expect(renderWithInkSpy).not.toHaveBeenCalled();
+      }
+    },
+  );
+  it.each(['json', 'text', 'table'])(
+    'uses a JSON note or one human reminder in %s, preserving single/multi-period payloads',
+    async (format) => {
+      holder.services = makeMockServices({
+        billingService: {
+          getConsumeBreakdown: async () => sample,
+          getConsumeBreakdownByPeriods: async () => sampleByPeriods,
+        },
+      });
+      for (const end of ['2026-04-01', '2026-04-02']) {
+        const r = await runCommand(build, [
+          'billing',
+          'breakdown',
+          '--granularity',
+          'day',
+          '--from',
+          '2026-04-01',
+          '--to',
+          end,
+          '--format',
+          format,
+        ]);
+        expect(r.exitCode).toBeUndefined();
+        expect(r.stderr, renderedFrames.join('\n')).toBe(
+          format === 'json' ? '' : `Note: ${billingBreakdownNote()}`,
+        );
+        if (format === 'json') {
+          const json = JSON.parse(r.stdout);
+          expect(json.note).toBe(billingBreakdownNote());
+          expect(json).not.toHaveProperty('data');
+          expect(json).toHaveProperty(end === '2026-04-01' ? 'rows' : 'slices');
+        }
+      }
+    },
+  );
+  it('reminder is one line naming the removal risk and the prefixed replacement', () => {
+    expect(billingBreakdownNote()).toBe(
+      '`billing breakdown` is deprecated and will be removed soon, use `billing payg-breakdown` instead.',
+    );
+  });
+
+  it('keeps errors free of success notes and reminders', async () => {
+    holder.services = makeMockServices({
+      billingService: {
+        getConsumeBreakdown: async () => {
+          throw new Error('fetch failed');
+        },
+      },
+    });
+    const r = await runCommand(build, [
+      'billing',
+      'breakdown',
+      '--granularity',
+      'day',
+      '--from',
+      '2026-04-01',
+      '--to',
+      '2026-04-01',
+      '--format',
+      'json',
+    ]);
+    expect(r.exitCode).toBe(3);
+    expect(r.stdout).toBe('');
+    expect(r.stderr).not.toContain('deprecated');
+    expect(JSON.parse(r.stderr)).not.toHaveProperty('note');
+  });
   describe('JSON mode', () => {
     it('returns full payload with rows and totals', async () => {
       const spy = vi.fn<BreakdownFn>(async () => sample);
@@ -111,6 +271,8 @@ describe('billing breakdown command', () => {
       expect(r.exitCode).toBeUndefined();
       expect(r.stderr).toBe('');
       const payload = JSON.parse(r.stdout);
+      expect(payload.note).toBe(billingBreakdownNote());
+      expect(payload).not.toHaveProperty('data');
       expect(payload.rows).toHaveLength(2);
       expect(payload.totalAmount).toBe('19.75');
       expect(payload.rows.every((r: { groupKey: string }) => r.groupKey !== '__tax__')).toBe(true);
@@ -165,13 +327,13 @@ describe('billing breakdown command', () => {
       expect(arg.to).toContain(ym);
     });
 
-    it('falls back to model groupBy on unknown value', async () => {
+    it('rejects unknown groupBy instead of defaulting to model', async () => {
       const spy = vi.fn<BreakdownFn>(async () => sample);
       holder.services = makeMockServices({
         billingService: { getConsumeBreakdown: spy },
       });
 
-      await runCommand(build, [
+      const result = await runCommand(build, [
         'billing',
         'breakdown',
         '--group-by',
@@ -179,7 +341,9 @@ describe('billing breakdown command', () => {
         '--format',
         'json',
       ]);
-      expect(spy.mock.calls[0][0].groupBy).toBe('model');
+      expect(result.exitCode).toBe(4);
+      expect(result.stdout).toBe('');
+      expect(spy).not.toHaveBeenCalled();
     });
 
     it('--charge-type subscription → service receives chargeType: prepaid', async () => {
@@ -231,7 +395,7 @@ describe('billing breakdown command', () => {
         'json',
       ]);
       expect(r.exitCode).toBe(4);
-      expect(r.stderr).toContain('must be between 1 and 20');
+      expect(r.stderr).toContain('--top must be an integer between 1 and 20.');
       expect(spy).not.toHaveBeenCalled();
     });
 
@@ -243,7 +407,7 @@ describe('billing breakdown command', () => {
 
       const r = await runCommand(build, ['billing', 'breakdown', '--top', '0', '--format', 'json']);
       expect(r.exitCode).toBe(4);
-      expect(r.stderr).toContain('must be between 1 and 20');
+      expect(r.stderr).toContain('--top must be an integer between 1 and 20.');
       expect(spy).not.toHaveBeenCalled();
     });
 
@@ -314,24 +478,30 @@ describe('billing breakdown command', () => {
   });
 
   describe('date validation', () => {
-    it('time range exceeding 12 months (month granularity) → exit 1', async () => {
-      const spy = vi.fn<BreakdownFn>(async () => sample);
-      holder.services = makeMockServices({
-        billingService: { getConsumeBreakdown: spy },
-      });
-      const r = await runCommand(build, [
-        'billing',
-        'breakdown',
-        '--from',
-        '2024-01',
-        '--to',
-        '2025-06',
-        '--format',
-        'json',
-      ]);
-      expect(r.exitCode).toBe(1);
-      expect(spy).not.toHaveBeenCalled();
-    });
+    it.each(['json', 'text', 'table'])(
+      'time range exceeding 12 months (%s) → explicit exit 4',
+      async (format) => {
+        const spy = vi.fn<BreakdownFn>(async () => sample);
+        holder.services = makeMockServices({
+          billingService: { getConsumeBreakdown: spy },
+        });
+        const r = await runCommand(build, [
+          'billing',
+          'breakdown',
+          '--from',
+          '2024-01',
+          '--to',
+          '2025-06',
+          '--format',
+          format,
+        ]);
+        expect(r.exitCode).toBe(4);
+        expect(r.stdout).toBe('');
+        expect(r.stderr).toContain('Time range cannot exceed 12 months.');
+        if (format === 'json') expect(JSON.parse(r.stderr).error.code).toBe('INVALID_ARGUMENT');
+        expect(spy).not.toHaveBeenCalled();
+      },
+    );
 
     it('time range exactly 12 months (month granularity) → passes through', async () => {
       const spy = vi.fn<BreakdownByPeriodsFn>(async () => sampleByPeriods);

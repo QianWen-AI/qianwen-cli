@@ -6,6 +6,8 @@ import {
   API_TOKENPLAN_SOLO_QUOTA_CONFIG,
   API_TOKENPLAN_SOLO_SUBSCRIPTION,
   API_TOKENPLAN_SOLO_USAGE,
+  API_TOKENPLAN_SOLO_ADDONS,
+  TOKENPLAN_SOLO_ADDON_COMMODITY,
   API_TOKENPLAN_SUPPORTED_MODELS,
   API_TOKENPLAN_MODEL_PROVIDERS,
   API_VERSION_GATEWAY,
@@ -43,6 +45,7 @@ export function buildCsDataRequest(input: CsDataRequestOptions): RequestOptions 
     input.api !== API_TOKENPLAN_SOLO_SUBSCRIPTION &&
     input.api !== API_TOKENPLAN_SOLO_QUOTA_CONFIG &&
     input.api !== API_TOKENPLAN_SOLO_USAGE &&
+    input.api !== API_TOKENPLAN_SOLO_ADDONS &&
     input.api !== API_TOKENPLAN_SUPPORTED_MODELS &&
     input.api !== API_TOKENPLAN_MODEL_PROVIDERS
   ) {
@@ -64,6 +67,18 @@ export function buildCsDataRequest(input: CsDataRequestOptions): RequestOptions 
     validParameters =
       Object.keys(data).length === 1 &&
       data.commodityCode === site.features.tokenPlanCommodityCodes.soloBuy;
+  } else if (input.api === API_TOKENPLAN_SOLO_ADDONS) {
+    validParameters =
+      Object.keys(data).length === 4 &&
+      data.commodityCode === TOKENPLAN_SOLO_ADDON_COMMODITY &&
+      Array.isArray(data.status) &&
+      data.status.length === 1 &&
+      data.status[0] === 'ACTIVE' &&
+      Number.isSafeInteger(data.pageNum) &&
+      Number(data.pageNum) >= 1 &&
+      Number.isSafeInteger(data.pageSize) &&
+      Number(data.pageSize) >= 1 &&
+      Number(data.pageSize) <= 100;
   } else if (input.api === API_TOKENPLAN_SUPPORTED_MODELS) {
     const query = record(data.input, 'model query');
     validParameters =

@@ -5,6 +5,8 @@ import {
 } from '../../../src/api/adapters/cs-data-adapter.js';
 import {
   API_TOKENPLAN_MODEL_PROVIDERS,
+  API_TOKENPLAN_SOLO_ADDONS,
+  TOKENPLAN_SOLO_ADDON_COMMODITY,
   API_TOKENPLAN_SOLO_QUOTA_CONFIG,
   API_TOKENPLAN_SOLO_SUBSCRIPTION,
   API_TOKENPLAN_SUPPORTED_MODELS,
@@ -20,6 +22,42 @@ function response(code: string, success = true): unknown {
     },
   };
 }
+
+describe('cs-data Token Plan add-on contract', () => {
+  const data = {
+    commodityCode: TOKENPLAN_SOLO_ADDON_COMMODITY,
+    status: ['ACTIVE'],
+    pageNum: 1,
+    pageSize: 10,
+  };
+  it('authenticated, flat parameters and SUCCESS business envelope', () => {
+    const request = buildCsDataRequest({ api: API_TOKENPLAN_SOLO_ADDONS, data });
+    expect(request.authMode).toBe('required');
+    expect(JSON.parse(new URLSearchParams(request.body).get('params')!).Data).toMatchObject(data);
+    expect(() =>
+      buildCsDataRequest({ api: API_TOKENPLAN_SOLO_ADDONS, data, authMode: 'none' }),
+    ).toThrow();
+    expect(unwrapCsDataResponse(response('SUCCESS'), API_TOKENPLAN_SOLO_ADDONS)).toMatchObject({
+      success: true,
+    });
+    expect(() => unwrapCsDataResponse(response('200'), API_TOKENPLAN_SOLO_ADDONS)).toThrow();
+  });
+  it.each([
+    { status: ['all'] },
+    { status: [] },
+    { status: ['ACTIVE', 'STOP'] },
+    { commodityCode: 'wrong' },
+    { pageNum: 0 },
+    { pageNum: '1' },
+    { pageSize: 101 },
+    { pageSize: 1.5 },
+    { tenantId: 'other' },
+  ])('invalid parameters %j', (override) => {
+    expect(() =>
+      buildCsDataRequest({ api: API_TOKENPLAN_SOLO_ADDONS, data: { ...data, ...override } }),
+    ).toThrow();
+  });
+});
 
 describe('cs-data Token Plan model contract', () => {
   it('allows only the model and provider APIs to add anonymous model access', () => {

@@ -1,7 +1,9 @@
 import React from 'react';
-import { describe, it, expect } from 'vitest';
-import { render } from 'ink-testing-library';
+import { describe, it, expect, afterEach } from 'vitest';
+import { render, cleanup } from 'ink-testing-library';
 import stripAnsi from 'strip-ansi';
+
+afterEach(cleanup);
 import { SubscriptionStatusInk } from '../../src/ui/SubscriptionStatus.js';
 import { SubscriptionTokenPlanStatusInk } from '../../src/ui/SubscriptionTokenPlanStatus.js';
 import { buildTokenPlanStatusViewModel } from '../../src/view-models/subscription/tokenplan-status.js';

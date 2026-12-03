@@ -156,6 +156,15 @@ export function buildRequest(routeType: RouteType, opts: AdapterOptions): Adapte
     };
   } else {
     // Flat parameter routing
+    if (
+      opts.product === 'BssOpenAPI-V3' &&
+      (opts.action === 'MaasConsumeSummaryDimensionValues' ||
+        opts.action === 'MaasListConsumeSummary')
+    ) {
+      // Match the frontend's Chinese context for both filter and bill names.
+      headers.Cookie = 'lang=zh';
+      headers['Accept-Language'] = 'zh-CN';
+    }
     const flattened = opts.params ? flattenParams(opts.params) : {};
     bodyObj = {
       product: opts.product,

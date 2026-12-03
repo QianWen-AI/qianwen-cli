@@ -836,6 +836,82 @@ describe('parseTokenPlanSelection with PurchaseOptions fields', () => {
 // ---------------------------------------------------------------------------
 
 describe('option combinations and conflicts', () => {
+  it.each([
+    {
+      type: SELECTION.type,
+      flag: '--coupon',
+      message: '--coupon',
+      flags: ['--preview', '--coupon', ''],
+    },
+    {
+      type: SELECTION.type,
+      flag: '--balance-deduction',
+      message: '--balance-deduction',
+      flags: ['--preview', '--balance-deduction', '1\n'],
+    },
+    {
+      type: SELECTION.type,
+      flag: '--preview-amount',
+      message: '--preview-amount',
+      flags: [
+        '--confirm',
+        '--coupon',
+        'default',
+        '--balance-deduction',
+        '0',
+        '--preview-amount',
+        '39.00\n',
+      ],
+    },
+    ...['--standard-seat-count', '--pro-seat-count', '--max-seat-count'].map((flag) => ({
+      type: 'token_plan_team',
+      flag,
+      message: 'Seat counts',
+      flags: ['--preview', flag, '1\n'],
+    })),
+  ])(
+    'rejects malformed explicit $flag before auth, quoting or writes',
+    async ({ type, message, flags }) => {
+      const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+      const program = new Command().exitOverride();
+      registerSubscriptionTokenPlanCommands(program);
+
+      const error = await program
+        .parseAsync(
+          [
+            'tokenplan',
+            'purchase',
+            type,
+            '--billing-cycle',
+            'monthly',
+            '--channel',
+            'alipay',
+            '--no-auto-renew',
+            ...flags,
+          ],
+          { from: 'user' },
+        )
+        .catch((reason: unknown) => reason);
+
+      expect(error).toBeInstanceOf(Error);
+      expect(
+        `${String(error)}\n${stderr.mock.calls.map(([value]) => String(value)).join('')}`,
+      ).toContain(message);
+      for (const request of [
+        ensureAuthenticated,
+        mockGetCommodity,
+        mockGetQuote,
+        mockCheckAccount,
+        mockGetPaymentCapabilities,
+        mockCreateOrders,
+        mockMergePay,
+      ]) {
+        expect(request).not.toHaveBeenCalled();
+      }
+      expect(outputJSON).not.toHaveBeenCalled();
+    },
+  );
+
   it('parses the selection consistently with preview and confirm options', () => {
     // This validates that the options don't interfere with selection parsing
     const selection = parseTokenPlanSelection('token_plan_individual_standard', {

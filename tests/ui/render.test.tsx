@@ -204,6 +204,72 @@ describe('renderInteractive', () => {
     return <Text>interactive-content</Text>;
   }
 
+  function ResizeRepaintElement() {
+    const app = useApp();
+    React.useEffect(() => {
+      process.stdout.emit('resize');
+      process.stdout.emit('resize');
+      process.stdout.write('CONTROL:\x1b[?25l');
+      process.stdout.write('STALE:\x1b[2J\x1b[3J\x1b[H:FRAME\n');
+      process.stdout.write('FRESH:complete frame\n');
+      process.stdout.emit('resize');
+      process.stdout.write('SECOND:complete frame\n');
+      const timer = setImmediate(() => app.exit());
+      return () => clearImmediate(timer);
+    }, [app]);
+    return <Text>resize-repaint</Text>;
+  }
+
+  it.each([
+    { enabled: true, altScreen: true, resets: true },
+    { enabled: false, altScreen: true, resets: false },
+    { enabled: true, altScreen: false, resets: false },
+  ])(
+    'redraws only with an explicitly enabled alternate screen and removes listeners: $enabled/$altScreen',
+    async ({ enabled, altScreen, resets }) => {
+      const listeners = process.stdout.listeners('resize');
+      const write = process.stdout.write;
+      await renderInteractive(<ResizeRepaintElement />, { repaintOnResize: enabled, altScreen });
+      const output = writeSpy.mock.calls.map((call) => String(call[0])).join('');
+      expect(output.includes('\x1b[H\x1b[0J')).toBe(resets);
+      if (resets) {
+        expect(output).not.toContain('STALE:');
+        expect(output.indexOf('\x1b[H\x1b[0J')).toBeLessThan(output.indexOf('FRESH:'));
+        expect(output.indexOf('\x1b[H\x1b[0J')).toBeGreaterThan(output.indexOf('CONTROL:'));
+        expect(output.split('\x1b[H\x1b[0J')).toHaveLength(3);
+        expect(output).not.toContain('\x1b[3J');
+      }
+      expect(process.stdout.listeners('resize')).toEqual(listeners);
+      expect(process.stdout.write).toBe(write);
+    },
+  );
+
+  it('restores the resize listener and stdout on a render failure after redraw is enabled', async () => {
+    function ResizeFailureElement() {
+      const [failed, setFailed] = React.useState(false);
+      React.useEffect(() => {
+        process.stdout.emit('resize');
+        setFailed(true);
+      }, []);
+      if (failed) throw new Error('resize fixture failure');
+      return <Text>before failure</Text>;
+    }
+    const listeners = process.stdout.listeners('resize');
+    const write = process.stdout.write;
+    await expect(
+      renderInteractive(<ResizeFailureElement />, { repaintOnResize: true }),
+    ).rejects.toMatchObject({ exitCode: 1 });
+    expect(process.stdout.listeners('resize')).toEqual(listeners);
+    expect(process.stdout.write).toBe(write);
+  });
+
+  it('does not reset the main screen when enabled outside a TTY', async () => {
+    Object.defineProperty(process.stdout, 'isTTY', { value: false, configurable: true });
+    await renderInteractive(<ResizeRepaintElement />, { repaintOnResize: true });
+    const output = writeSpy.mock.calls.map((call) => String(call[0])).join('');
+    expect(output).not.toContain('\x1b[H\x1b[0J');
+  });
+
   // Element that snapshots the active resize listeners DURING the alt-screen
   // render phase (inside useEffect) into an external sink, then exits.
   // Capturing the snapshot mid-render is essential: asserting only on the
@@ -471,6 +537,23 @@ describe('renderInteractive in Windows environments', () => {
     }, [app, payload]);
     return <Text>conhost-write-probe</Text>;
   }
+
+  it('keeps the main screen path on Windows even when enabled and resized', async () => {
+    function MainScreenResizeElement() {
+      const app = useApp();
+      React.useEffect(() => {
+        process.stdout.emit('resize');
+        process.stdout.write('windows resized frame\n');
+        const timer = setImmediate(() => app.exit());
+        return () => clearImmediate(timer);
+      }, [app]);
+      return <Text>Windows resize</Text>;
+    }
+    await renderInteractive(<MainScreenResizeElement />, { repaintOnResize: true });
+    const output = writeSpy.mock.calls.map((call) => String(call[0])).join('');
+    expect(output).not.toContain('\x1b[H\x1b[0J');
+    expect(output).not.toContain('\x1b[?1049h');
+  });
 
   it('uses the main screen on Qoder for Windows and clears it on exit', async () => {
     await renderInteractive(<AutoExitElement />);

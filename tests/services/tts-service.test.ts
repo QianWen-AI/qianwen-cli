@@ -441,7 +441,7 @@ describe('TTSService.generate — WebSocket-only models', () => {
         exitCode: EXIT_CODES.GENERAL_ERROR,
       }),
     );
-    const wsClient = { synthesize } as unknown as Parameters<typeof makeDeps>[0]['wsClient'];
+    const wsClient = { synthesize } as unknown as TTSServiceDeps['wsClient'];
     const svc = new TTSService(
       makeDeps({ wsClient, modelResolver: makeResolver('cosyvoice-v3.5-flash') }),
     );
@@ -503,7 +503,7 @@ describe('TTSService.generate — voice-clone/design hint on the HTTP path', () 
           exitCode: EXIT_CODES.GENERAL_ERROR,
         }),
       );
-      const client = { generate } as unknown as Parameters<typeof makeDeps>[0]['client'];
+      const client = { generate } as unknown as TTSServiceDeps['client'];
       const svc = new TTSService(makeDeps({ client, modelResolver: makeResolver(model) }));
 
       await expect(svc.generate({ text: 'hi', model, voice: 'Cherry' })).rejects.toMatchObject({

@@ -74,10 +74,11 @@ export const SUBCOMMANDS: Record<string, string[]> = {
   music: ['generate'],
   task: ['get'],
   usage: ['summary', 'free-tier', 'payg', 'breakdown', 'logs'],
-  billing: ['limit', 'breakdown', 'summary', 'balance'],
+  billing: ['overview', 'total-due', 'payg-breakdown', 'limit', 'balance', 'breakdown', 'summary'],
   'billing balance': ['summary', 'recharge', 'recharge-history'],
   subscription: ['status', 'orders', 'tokenplan'],
-  'subscription tokenplan': ['list', 'purchase', 'status', 'seats'],
+  'subscription tokenplan': ['list', 'purchase', 'status', 'seats', 'addons'],
+  'subscription tokenplan addons': ['list'],
   workspace: ['list', 'limit'],
   support: ['list', 'view', 'create', 'reply', 'close', 'rate'],
   docs: ['search', 'view'],
@@ -91,6 +92,14 @@ export const SUBCOMMANDS: Record<string, string[]> = {
 /** Available flags per "cmd subcmd". */
 export const COMMAND_FLAGS: Record<string, string[]> = {
   'models list': ['--input', '--output', '--all', '--page', '--per-page', '--verbose', '--format'],
+  'subscription tokenplan addons list': [
+    '--edition',
+    '--addon-id',
+    '--status',
+    '--page',
+    '--page-size',
+    '--format',
+  ],
   'models info': ['--model', '--format'],
   'models search': ['--page', '--per-page', '--all', '--format'],
   'chat create': [
@@ -198,6 +207,23 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
     '--format',
   ],
   'billing summary': ['--from', '--to', '--charge-type', '--format'],
+  'billing overview': ['--from', '--to', '--charge-type', '--format'],
+  'billing total-due': ['--format'],
+  'billing payg-breakdown': [
+    '--granularity',
+    '--from',
+    '--to',
+    '--service',
+    '--model',
+    '--api-key-id',
+    '--workspace-id',
+    '--fee-type',
+    '--list-filter-values',
+    '--production-step',
+    '--page',
+    '--page-size',
+    '--format',
+  ],
   'billing balance': [],
   'billing balance summary': ['--format'],
   'billing balance recharge': ['--channel', '--amount', '--format'],
@@ -210,7 +236,17 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
     '--format',
   ],
   'subscription status': ['--plan', '--format'],
-  'subscription orders': ['--from', '--to', '--type', '--page', '--page-size', '--format'],
+  'subscription orders': [
+    '--from',
+    '--to',
+    '--type',
+    '--order-id',
+    '--payment-status',
+    '--detail',
+    '--page',
+    '--page-size',
+    '--format',
+  ],
   'subscription tokenplan': [],
   'subscription tokenplan list': ['--edition', '--billing-cycle', '--include-models', '--format'],
   'subscription tokenplan purchase': [
@@ -224,7 +260,15 @@ export const COMMAND_FLAGS: Record<string, string[]> = {
     '--format',
   ],
   'subscription tokenplan status': ['--edition', '--format'],
-  'subscription tokenplan seats': ['--spec-type', '--page', '--page-size', '--format'],
+  'subscription tokenplan seats': [
+    '--seat-type',
+    '--status',
+    '--assignment',
+    '--member-id',
+    '--page',
+    '--page-size',
+    '--format',
+  ],
   'account info': ['--format'],
   'api-key list': ['--description', '--workspace', '--page', '--page-size', '--format'],
   'workspace list': ['--format'],
@@ -317,15 +361,17 @@ export const FLAG_VALUES: Record<string, string[]> = {
   '--input': ['text', 'image', 'audio', 'video'],
   '--output': ['text', 'image', 'audio', 'video'],
   '--charge-type': ['all', 'subscription', 'payg'],
-  '--type': ['purchase', 'renew', 'upgrade'],
+  '--type': ['purchase', 'renew', 'upgrade', 'refund'],
   '--source': ['official', 'custom'],
   '--language': ['en', 'zh'],
   '--plan': ['token'],
   '--edition': ['all', 'individual', 'team'],
   '--billing-cycle': ['monthly', 'quarterly', 'yearly'],
   '--spec-type': ['standard', 'pro', 'max'],
+  '--seat-type': ['standard', 'pro', 'max'],
+  '--assignment': ['assigned', 'unassigned'],
+  '--payment-status': ['paid', 'unpaid', 'canceled'],
   '--status': ['0', '2xx', '4xx', '5xx'],
-  '--group-by': ['model', 'api-key'],
   '--channel': SUPPORTED_CHANNELS,
   '--range': ['1d', '3d', '7d', '30d'],
   '--enabled': ['true', 'false'],
@@ -335,6 +381,17 @@ export const FLAG_VALUES: Record<string, string[]> = {
 
 /** Per-command flag value overrides (takes precedence over FLAG_VALUES). */
 export const COMMAND_FLAG_VALUES: Record<string, Record<string, string[]>> = {
+  'subscription tokenplan seats': {
+    '--status': ['active', 'expired', 'refunded', 'all'],
+  },
+  'billing payg-breakdown': {
+    '--list-filter-values': ['service', 'model', 'api-key', 'production-step', 'fee-type'],
+    '--granularity': ['month', 'day'],
+  },
+  'subscription tokenplan addons list': {
+    '--edition': ['individual', 'team'],
+    '--status': ['active', 'expired', 'refunded', 'all'],
+  },
   'billing breakdown': {
     '--group-by': ['model', 'api-key'],
     '--granularity': ['day', 'month'],
@@ -350,6 +407,29 @@ export const COMMAND_FLAG_VALUES: Record<string, Record<string, string[]>> = {
 /** Resolve flag values with command-specific overrides. */
 function getFlagValues(cmdKey: string, flag: string): string[] | undefined {
   return COMMAND_FLAG_VALUES[cmdKey]?.[flag] ?? FLAG_VALUES[flag];
+}
+
+function addonCompletions(tokens: string[], endsWithSpace: boolean): [string[], string] | null {
+  if (tokens.slice(0, 3).join(' ') !== 'subscription tokenplan addons' || tokens.length < 4)
+    return null;
+  const partial = endsWithSpace ? '' : tokens[tokens.length - 1];
+  if (tokens.length === 4) return [fuzzyFilter(['list', HELP_FLAG], partial), partial];
+  if (tokens[3] !== 'list') return [[], partial];
+  const command = 'subscription tokenplan addons list';
+  const previous = tokens[tokens.length - 2];
+  let edition: string | undefined;
+  tokens.forEach((token, index) => {
+    if (token === '--edition') edition = tokens[index + 1];
+    else if (token.startsWith('--edition=')) edition = token.slice(10);
+  });
+  const values =
+    previous === '--status' && edition === 'individual'
+      ? ['active', 'all']
+      : getFlagValues(command, previous);
+  const used = new Set(tokens.slice(4, -1).map((token) => token.split('=')[0]));
+  const candidates =
+    values ?? [...COMMAND_FLAGS[command], HELP_FLAG].filter((flag) => !used.has(flag));
+  return [fuzzyFilter(candidates, partial), partial];
 }
 
 // ── Fuzzy helpers ─────────────────────────────────────────────────────
@@ -387,6 +467,8 @@ export function tabCompleter(line: string): [string[], string] {
   const trimmed = line.trimStart();
   const tokens = stripOptionalCliPrefix(trimmed ? trimmed.split(/\s+/) : []);
   const endsWithSpace = /\s$/.test(line);
+  const addons = addonCompletions(tokens, endsWithSpace);
+  if (addons) return addons;
 
   if (tokens.length === 0 || (tokens.length === 1 && tokens[0] === '')) {
     return [TOP_COMMANDS, ''];
@@ -548,6 +630,12 @@ export function getGhostSuffix(line: string): string {
   const endsWithSpace = /\s$/.test(line);
 
   if (tokens.length === 0 || endsWithSpace) return '';
+  const addons = addonCompletions(tokens, false);
+  if (addons) {
+    const [values, partial] = addons;
+    const matches = values.filter((value) => value.startsWith(partial));
+    return matches.length === 1 ? matches[0].slice(partial.length) : '';
+  }
 
   let candidates: string[];
   let partial: string;

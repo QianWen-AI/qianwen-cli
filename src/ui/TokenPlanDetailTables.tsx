@@ -75,7 +75,7 @@ export function TokenPlanDetailTables({
               {table.note && <Text>{table.note}</Text>}
               {table.rows.length > 0 && useRecordLayout && showNarrowLayoutHint && (
                 <Text color={colors.muted}>
-                  Note: Widen the terminal to view this section as a table.
+                  Note: Widen the terminal and rerun the command to view this section as a table.
                 </Text>
               )}
             </Box>

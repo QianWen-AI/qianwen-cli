@@ -7,7 +7,7 @@ import {
 } from '../../src/ui/spinner.js';
 
 describe('withSpinner', () => {
-  let writeSpy: any;
+  let writeSpy: import('vitest').MockInstance<typeof process.stdout.write>;
   let originalIsTTY: boolean | undefined;
 
   beforeEach(() => {
@@ -32,25 +32,28 @@ describe('withSpinner', () => {
     vi.useRealTimers();
   });
 
-  it('shows spinner during async operation', async () => {
-    vi.useFakeTimers();
+  it.each([undefined, 'table'] as const)(
+    'shows spinner during async operation (%s)',
+    async (format) => {
+      vi.useFakeTimers();
 
-    const workFn = vi.fn().mockResolvedValue('done');
-    const promise = withSpinner('Loading', workFn);
+      const workFn = vi.fn().mockResolvedValue('done');
+      const promise = withSpinner('Loading', workFn, format);
 
-    // Initial frame rendered
-    expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining('⠋'));
-    expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining('Loading'));
+      // Initial frame rendered
+      expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining('⠋'));
+      expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining('Loading'));
 
-    // Advance timers to trigger interval and resolve the work
-    await vi.advanceTimersByTimeAsync(200);
-    const result = await promise;
+      // Advance timers to trigger interval and resolve the work
+      await vi.advanceTimersByTimeAsync(200);
+      const result = await promise;
 
-    expect(result).toBe('done');
-    expect(workFn).toHaveBeenCalledOnce();
-    // Line cleared at the end
-    expect(writeSpy).toHaveBeenCalledWith('\r\x1b[K');
-  });
+      expect(result).toBe('done');
+      expect(workFn).toHaveBeenCalledOnce();
+      // Line cleared at the end
+      expect(writeSpy).toHaveBeenCalledWith('\r\x1b[K');
+    },
+  );
 
   it('clears spinner even on error', async () => {
     vi.useFakeTimers();
@@ -89,14 +92,58 @@ describe('withSpinner', () => {
     expect(writeSpy).not.toHaveBeenCalled();
   });
 
-  it('cycles through Braille frames', async () => {
+  it.each(['success', 'failure'] as const)(
+    'text format keeps TTY stdout free of animation and control codes throughout %s',
+    async (outcome) => {
+      vi.useFakeTimers();
+
+      const value = { completed: true };
+      const reason = new Error('synthetic text task failure');
+      let resolveWork!: (result: typeof value) => void;
+      let rejectWork!: (error: Error) => void;
+      const work = new Promise<typeof value>((resolve, reject) => {
+        resolveWork = resolve;
+        rejectWork = reject;
+      });
+      const workFn = vi.fn(() => work);
+      const promise = withSpinner('Loading text', workFn, 'text');
+      const settled = promise.then(
+        (result) => ({ status: 'fulfilled', value: result }) as const,
+        (error: unknown) => ({ status: 'rejected', reason: error }) as const,
+      );
+
+      await vi.advanceTimersByTimeAsync(240);
+      if (outcome === 'success') resolveWork(value);
+      else rejectWork(reason);
+      const result = await settled;
+
+      expect(workFn).toHaveBeenCalledOnce();
+      if (outcome === 'success') {
+        expect(result.status).toBe('fulfilled');
+        if (result.status === 'fulfilled') expect(result.value).toBe(value);
+      } else {
+        expect(result.status).toBe('rejected');
+        if (result.status === 'rejected') expect(result.reason).toBe(reason);
+      }
+
+      clearSpinnerLine();
+      pauseSpinner();
+      resumeSpinner();
+      await vi.advanceTimersByTimeAsync(240);
+
+      expect(vi.getTimerCount()).toBe(0);
+      expect(writeSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([undefined, 'table'] as const)('cycles through Braille frames (%s)', async (format) => {
     vi.useFakeTimers();
 
     const frames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     const workFn = vi
       .fn()
       .mockImplementation(() => new Promise((resolve) => setTimeout(resolve, 500)));
-    const promise = withSpinner('Loading', workFn);
+    const promise = withSpinner('Loading', workFn, format);
 
     // Initial frame: ⠋
     expect(writeSpy).toHaveBeenCalledWith(expect.stringContaining(frames[0]));
@@ -117,7 +164,7 @@ describe('withSpinner', () => {
 });
 
 describe('clearSpinnerLine', () => {
-  let writeSpy: any;
+  let writeSpy: import('vitest').MockInstance<typeof process.stdout.write>;
   let originalIsTTY: boolean | undefined;
 
   beforeEach(() => {
@@ -173,15 +220,16 @@ describe('clearSpinnerLine', () => {
 });
 
 describe('pauseSpinner / resumeSpinner', () => {
-  let writeSpy: any;
+  let writeSpy: import('vitest').MockInstance<typeof process.stdout.write>;
   let originalIsTTY: boolean | undefined;
   let writes: string[];
 
   beforeEach(() => {
     writes = [];
-    writeSpy = vi
-      .spyOn(process.stdout, 'write')
-      .mockImplementation((data: string) => writes.push(data) as unknown as boolean);
+    writeSpy = vi.spyOn(process.stdout, 'write').mockImplementation((data) => {
+      writes.push(typeof data === 'string' ? data : Buffer.from(data).toString());
+      return true;
+    });
     originalIsTTY = process.stdout.isTTY;
     Object.defineProperty(process.stdout, 'isTTY', {
       value: true,

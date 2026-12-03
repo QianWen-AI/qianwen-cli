@@ -9,7 +9,7 @@ const baseField = (label: string, value: string) => ({ label, value, raw: value 
 
 const makeVm = (overrides: Partial<BillingSummaryViewModel> = {}): BillingSummaryViewModel => ({
   cycle: '2026-01',
-  chargeType: 'PostPaid',
+  chargeType: 'postpaid',
   currency: 'CNY',
   cycles: [],
   totals: {
@@ -29,7 +29,7 @@ describe('BillingSummaryInk', () => {
     const out = frame(makeVm());
     expect(out).toContain('Bill Summary');
     expect(out).toContain('2026-01');
-    expect(out).toContain('PostPaid');
+    expect(out).toContain('postpaid');
   });
 
   it('renders the total field label and value', () => {
@@ -43,7 +43,7 @@ describe('BillingSummaryInk', () => {
   it('omits the chargeType separator when chargeType is undefined', () => {
     const out = frame(makeVm({ chargeType: undefined }));
     expect(out).toContain('2026-01');
-    expect(out).not.toContain('PostPaid');
+    expect(out).not.toContain('postpaid');
   });
 
   it('renders em-dash placeholders for missing amounts', () => {

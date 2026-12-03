@@ -15,12 +15,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { runCommand } from '../../helpers/run-command.js';
 import { makeMockApiClient } from '../../helpers/api-client.js';
 import type { ApiClient } from '../../../src/api/client.js';
+import type { ReactElement } from 'react';
+import type { UsageLogsViewModel } from '../../../src/view-models/usage-logs.js';
 import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-mock.js';
 
 const holder: { client: ApiClient } = { client: makeMockApiClient() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: ReactElement<{ vm: UsageLogsViewModel }>) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/api/client.js', () => ({

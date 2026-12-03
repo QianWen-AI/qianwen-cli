@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.13.0] - 2026-12-03
+
+### Added
+
+- `billing overview`: View monthly billed totals by currency, with separate PAYG and subscription amounts.
+- `billing total-due`: Check the account's outstanding billed amounts by currency.
+- `billing payg-breakdown`: Review monthly PAYG bills by service and model, or filter daily charge items by API key or workspace.
+- Token Plan add-on listing and seat filters, plus subscription order filters and details
+
+### Deprecated
+
+- `billing summary` and `billing breakdown`; use `billing overview` and `billing payg-breakdown` instead
+- `--spec-type` for `subscription tokenplan seats`; use `--seat-type` instead
+
 ## [1.12.0] - 2026-11-19
 
 ### Added

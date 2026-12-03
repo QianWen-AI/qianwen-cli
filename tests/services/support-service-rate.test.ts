@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ApiClient } from '../../src/api/api-client.js';
-import type { AssessmentCardData } from '../../src/types/support.js';
+import type { AssessmentCardMetadata } from '../../src/types/support.js';
 
 interface MockApiClient {
   callFlatApi: ReturnType<typeof vi.fn>;
@@ -26,10 +26,7 @@ const { SupportService } = await import('../../src/services/support-service.js')
 // The submission metadata excludes every three-state decision field
 // (editable / hasCard / alreadyRated / satisfaction) — only wire-level card
 // snapshot fields are forwarded upstream.
-type SubmissionMetadata = Omit<
-  AssessmentCardData,
-  'editable' | 'hasCard' | 'alreadyRated' | 'satisfaction'
->;
+type SubmissionMetadata = AssessmentCardMetadata;
 
 function makeMetadata(overrides: Partial<SubmissionMetadata> = {}): SubmissionMetadata {
   return {
@@ -443,7 +440,7 @@ describe('SupportService.getAssessmentCard — protocol contract', () => {
     expect(result.editable).toBe(false);
   });
 
-  it('returns editable=false when Editable === 0 (iter-75: only Editable===1 is editable)', async () => {
+  it('returns editable=false when Editable === 0', async () => {
     apiClient.callFlatApi.mockResolvedValue({ Data: { DataInfo: { Editable: 0 } } });
 
     const result = await service.getAssessmentCard('TICKET-130000001');
@@ -461,8 +458,7 @@ describe('SupportService.getAssessmentCard — protocol contract', () => {
     apiClient.callFlatApi.mockResolvedValue({ Data: { DataInfo: {} } });
 
     const result = await service.getAssessmentCard('TICKET-130000001');
-    // G4: the full-equality snapshot must include the three-state fields. An
-    // empty DataInfo (no Values, Editable undefined) is a present-but-unrateable
+    // An empty DataInfo (no Values, Editable undefined) is a present-but-unrateable
     // card: hasCard=true, editable=false, alreadyRated=false, satisfaction absent.
     expect(result).toEqual({
       editable: false,

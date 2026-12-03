@@ -1,5 +1,11 @@
 import type { Command } from 'commander';
-import { resolveFormatFromCommand, outputJSON, formatTextTable } from '../../../output/format.js';
+import { commercialNoteLines } from '../../../ui/commercialOutput.js';
+import { SHANGHAI_TIME_NOTE } from '../../../utils/date.js';
+import {
+  resolveFormatFromCommand,
+  outputJSON,
+  formatResponsiveTextTable,
+} from '../../../output/format.js';
 import { getEffectiveConfig } from '../../../config/manager.js';
 import { ensureAuthenticated } from '../../../auth/credentials.js';
 import { withSpinner } from '../../../ui/spinner.js';
@@ -146,7 +152,7 @@ function renderTextTokenPlanStatus(vm: TokenPlanStatusViewModel): void {
       console.log(`\n    ${table.title}`);
       console.log(
         table.rows.length
-          ? formatTextTable(table.headers, table.rows, 4)
+          ? formatResponsiveTextTable(table.headers, table.rows, process.stdout.columns || 120, 4)
           : indent(table.emptyMessage),
       );
       if (table.note) console.log(indent(table.note));
@@ -177,4 +183,7 @@ function renderTextTokenPlanStatus(vm: TokenPlanStatusViewModel): void {
     console.log('');
     console.log(`  ${vm.footnote}`);
   }
+  console.log(
+    '\n' + commercialNoteLines([SHANGHAI_TIME_NOTE], process.stdout.columns || 120).join('\n'),
+  );
 }

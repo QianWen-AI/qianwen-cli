@@ -2,13 +2,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { runCommand } from '../../helpers/run-command.js';
 import { makeMockApiClient } from '../../helpers/api-client.js';
 import type { ApiClient } from '../../../src/api/client.js';
-import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-mock.js';
+import type { ReactElement } from 'react';
+import type { UsageSummaryViewModel } from '../../../src/view-models/usage.js';
+import {
+  renderInkForTest,
+  clearRenderedFrames,
+  lastRenderedFrame,
+} from '../../helpers/ink-render-mock.js';
 
 const holder: { client: ApiClient } = { client: makeMockApiClient() };
 
 // hoisted: shared spy for renderWithInk so we can swap impl per-test
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: ReactElement<{ vm: UsageSummaryViewModel }>) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/api/client.js', () => ({
@@ -47,6 +53,38 @@ function buildSummary(program: import('commander').Command) {
 }
 
 describe('usage summary command (one-shot)', () => {
+  it.each(['text', 'table'])(
+    'service-only costs render before the combined total in %s',
+    async (format) => {
+      holder.client = makeMockApiClient({
+        getUsageSummary: async () => ({
+          period: { from: '2026-10-29', to: '2026-10-29' },
+          free_tier: [],
+          token_plan: { subscribed: false },
+          pay_as_you_go: {
+            models: [],
+            services: [
+              {
+                service_id: 'rag',
+                service_name: 'Knowledge Base (RAG)',
+                usage: { piece: 3 },
+                cost: 2,
+                currency: 'CNY',
+              },
+            ],
+            total: { cost: 2, currency: 'CNY' },
+          },
+        }),
+      });
+      const result = await runCommand(buildSummary, ['usage', 'summary', '--format', format]);
+      const output = format === 'text' ? result.stdout : lastRenderedFrame()!;
+      expect(output).toContain('Knowledge Base (RAG)');
+      expect(output).toContain('3 piece');
+      expect(output.indexOf('Knowledge Base (RAG)')).toBeLessThan(output.lastIndexOf('Total'));
+      if (format === 'table') expect(output).toContain('0 models · 1 services');
+    },
+  );
+
   describe('JSON mode', () => {
     it('empty data → returns full payload structure with empty arrays, exit 0', async () => {
       const r = await runCommand(buildSummary, ['usage', 'summary', '--format', 'json']);
@@ -324,7 +362,7 @@ describe('usage summary command (one-shot)', () => {
       expect(r.exitCode).toBeUndefined();
       expect(renderWithInkSpy).toHaveBeenCalledTimes(1);
       const el = renderWithInkSpy.mock.calls[0][0];
-      expect(el.props.vm.freeTier.totalCount).toBe(12);
+      expect(el.props.vm.freeTier!.totalCount).toBe(12);
     });
 
     it('renders TokenPlanSection with addon credits', async () => {
@@ -389,7 +427,7 @@ describe('usage summary command (one-shot)', () => {
       expect(r.exitCode).toBeUndefined();
       expect(renderWithInkSpy).toHaveBeenCalledTimes(1);
       const el = renderWithInkSpy.mock.calls[0][0];
-      expect(el.props.vm.payAsYouGo.totalCount).toBe(12);
+      expect(el.props.vm.payAsYouGo!.totalCount).toBe(12);
     });
 
     it('renders only FreeTierSection (no payg, no token plan) — single section path', async () => {

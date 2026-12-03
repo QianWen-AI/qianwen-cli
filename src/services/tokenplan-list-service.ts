@@ -43,6 +43,7 @@ import {
   teamResponseData,
 } from './tokenplan-service.js';
 import { API_TOKENPLAN_SOLO_USAGE } from '../types/api-routes.js';
+import { createAbortListenerScope, subscribeAbort } from '../utils/abort-listeners.js';
 
 const SOLO_SUBSCRIPTION_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription';
 const SOLO_QUOTA_API = 'zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/quota-config';
@@ -118,12 +119,18 @@ function teamCatalogDetails(
         DecimalAmount.parse('0'),
       )
       .toCanonicalString();
-  } else if (diagnostics.length === 0) {
+  } else if (
+    diagnostics.length === 0 &&
+    (summaries.length === 0 ||
+      summaries.some(
+        (summary) => summary.totalCredits === null || summary.remainingCredits === null,
+      ))
+  ) {
     diagnostics.push({
       api: 'GetSeatSubscriptionSummary',
       errorCode: 'INCOMPLETE_CREDIT_SUMMARY',
       errorMessage:
-        'Team credit totals are unavailable because the quota snapshots are incomplete or use different refresh windows.',
+        'Team credit totals are unavailable because the quota snapshots are incomplete.',
     });
   }
   return details;
@@ -266,16 +273,17 @@ function waitForCatalogRetry(signal: AbortSignal): Promise<void> {
       reject(signal.reason);
       return;
     }
+    let unsubscribe: () => void = () => {};
     const onAbort = () => {
       clearTimeout(timer);
-      signal.removeEventListener('abort', onAbort);
+      unsubscribe();
       reject(signal.reason);
     };
     const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
+      unsubscribe();
       resolve();
     }, 200);
-    signal.addEventListener('abort', onAbort, { once: true });
+    unsubscribe = subscribeAbort(signal, onAbort);
   });
 }
 
@@ -291,10 +299,9 @@ async function query<T>(
     ],
   });
   if (signal.aborted) return stopped();
-  let onAbort: () => void = () => {};
+  let unsubscribe: () => void = () => {};
   const interruption = new Promise<QueryResult<T>>((resolve) => {
-    onAbort = () => resolve(stopped());
-    signal.addEventListener('abort', onAbort, { once: true });
+    unsubscribe = subscribeAbort(signal, () => resolve(stopped()));
   });
   try {
     return await Promise.race([
@@ -338,7 +345,7 @@ async function query<T>(
       interruption,
     ]);
   } finally {
-    signal.removeEventListener('abort', onAbort);
+    unsubscribe();
   }
 }
 
@@ -355,6 +362,7 @@ export class TokenPlanListService {
     const editions: TokenPlanEdition[] = edition === 'all' ? ['individual', 'team'] : [edition];
     options.signal?.throwIfAborted();
     const controller = new AbortController();
+    const disposeListeners = createAbortListenerScope(controller.signal);
     const cancel = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener('abort', cancel, { once: true });
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
@@ -402,6 +410,7 @@ export class TokenPlanListService {
       clearTimeout(timer);
       options.signal?.removeEventListener('abort', cancel);
       controller.abort();
+      disposeListeners();
     }
   }
 

@@ -51,6 +51,7 @@ import { WorkspaceService } from './workspace-service.js';
 import { SubscriptionService, type SubscriptionAdapter } from './subscription-service.js';
 import { SubscriptionTokenPlanService } from './subscription-tokenplan-service.js';
 import { TokenPlanListService } from './tokenplan-list-service.js';
+import { TokenPlanAddonsService } from './tokenplan-addons-service.js';
 import { TokenPlanPaymentService } from './tokenplan-payment-service.js';
 import { TokenPlanPurchaseService } from './tokenplan-purchase-service.js';
 import { SupportService } from './support-service.js';
@@ -81,6 +82,7 @@ export interface ServiceContainer {
   subscriptionService: SubscriptionService;
   subscriptionTokenPlanService: SubscriptionTokenPlanService;
   tokenPlanListService: TokenPlanListService;
+  tokenPlanAddonsService: TokenPlanAddonsService;
   tokenPlanPaymentService: TokenPlanPaymentService;
   tokenPlanPurchaseService: TokenPlanPurchaseService;
   supportService: SupportService;
@@ -185,6 +187,7 @@ export function createServices(options: CreateServicesOptions = {}): ServiceCont
   );
   const subscriptionTokenPlanService = new SubscriptionTokenPlanService(apiClient);
   const tokenPlanListService = new TokenPlanListService(apiClient);
+  const tokenPlanAddonsService = new TokenPlanAddonsService(apiClient);
   const tokenPlanPaymentService = new TokenPlanPaymentService(apiClient);
   const tokenPlanPurchaseService = new TokenPlanPurchaseService(apiClient);
   const supportService = new SupportService(apiClient);
@@ -206,6 +209,7 @@ export function createServices(options: CreateServicesOptions = {}): ServiceCont
     subscriptionService,
     subscriptionTokenPlanService,
     tokenPlanListService,
+    tokenPlanAddonsService,
     tokenPlanPaymentService,
     tokenPlanPurchaseService,
     supportService,

@@ -1,4 +1,6 @@
-import { formatTextTable } from '../format.js';
+import { formatResponsiveTextTable } from '../format.js';
+import { commercialNoteLines } from '../../ui/commercialOutput.js';
+import { SHANGHAI_TIME_NOTE } from '../../utils/date.js';
 import type { TokenPlanListViewModel } from '../../view-models/subscription/tokenplan-list.js';
 
 export function renderTextTokenPlanList(vm: TokenPlanListViewModel): void {
@@ -19,9 +21,10 @@ export function renderTextTokenPlanList(vm: TokenPlanListViewModel): void {
     if (section.rows.length > 0 || section.cycleNote) console.log('\nPRICING');
     if (section.rows.length > 0) {
       console.log(
-        formatTextTable(
+        formatResponsiveTextTable(
           section.columns.map((column) => column.header),
           section.rows.map((row) => section.columns.map((column) => row[column.key])),
+          process.stdout.columns || 120,
           0,
         ),
       );
@@ -30,7 +33,9 @@ export function renderTextTokenPlanList(vm: TokenPlanListViewModel): void {
     for (const table of section.details) {
       console.log(`\n${table.title}`);
       console.log(
-        table.rows.length ? formatTextTable(table.headers, table.rows, 0) : table.emptyMessage,
+        table.rows.length
+          ? formatResponsiveTextTable(table.headers, table.rows, process.stdout.columns || 120, 0)
+          : table.emptyMessage,
       );
       if (table.note) console.log(table.note);
     }
@@ -39,5 +44,8 @@ export function renderTextTokenPlanList(vm: TokenPlanListViewModel): void {
       for (const diagnostic of section.diagnostics) console.log(diagnostic);
     }
   }
+  console.log(
+    '\n' + commercialNoteLines([SHANGHAI_TIME_NOTE], process.stdout.columns || 120).join('\n'),
+  );
   console.log(`\n${vm.note}`);
 }

@@ -1,5 +1,6 @@
 import { Command } from 'commander';
 import { theme } from '../ui/theme.js';
+import { formatAllowedValuesHelp, formatHelpParagraph, resolveHelpWidth } from '../ui/help.js';
 
 // ── Commander internal property helpers — centralized for upgrade safety ──────
 
@@ -10,6 +11,11 @@ interface CommandErrorSupplement {
 }
 
 const commandErrorSupplements = new WeakMap<Command, CommandErrorSupplement[]>();
+const compactHelpCommands = new WeakSet<Command>();
+
+export function usesCompactHelp(cmd: Command): boolean {
+  return compactHelpCommands.has(cmd);
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Commander internal access
 type AnyCommand = any;
@@ -64,6 +70,30 @@ export function getLongDescription(cmd: Command): string {
 
 export function addExamples(cmd: Command, examples: string[]): void {
   (cmd as AnyCommand)._examples = examples;
+}
+
+/** Add value lists only to declared paths, without changing parsing or exit codes. */
+export function setAllowedValuesHelp(
+  root: Command,
+  valuesByPath: Record<string, Record<string, readonly string[]>>,
+  path = root.name(),
+): void {
+  const scopedValues = valuesByPath[path];
+  if (scopedValues) {
+    compactHelpCommands.add(root);
+    for (const option of root.options) {
+      if (option.hidden) continue;
+      const values =
+        scopedValues[option.long ?? ''] ??
+        option.argChoices ??
+        (option.long === '--format' ? ['table', 'json', 'text', 'auto'] : undefined);
+      if (values?.length && !option.description.includes('Allowed values:')) {
+        option.description += `\n${formatAllowedValuesHelp(values)}`;
+      }
+    }
+  }
+  for (const child of root.commands)
+    setAllowedValuesHelp(child, valuesByPath, `${path} ${child.name()}`);
 }
 
 export interface OptionSpec {
@@ -153,6 +183,26 @@ export function extractCommandTree(
  */
 export function styleHelpSectionTitle(text: string): string {
   return theme.help.sectionTitle(text);
+}
+
+/** Keep shared flag rules in a named section, wrapped to the active terminal. */
+export function addHelpSection(cmd: Command, title: string, paragraphs: readonly string[]): void {
+  compactHelpCommands.add(cmd);
+  cmd.addHelpText('after', ({ command }) => {
+    const helpWidth = resolveHelpWidth(command.createHelp());
+    const isNotesList = paragraphs.length > 1 && (title === 'Note' || title === 'Notes');
+    const heading = isNotesList ? 'Notes' : title;
+    const indent = '    ';
+    const itemIndent = `${indent}  `;
+    const body = isNotesList
+      ? paragraphs.flatMap((paragraph) =>
+          formatHelpParagraph(paragraph, itemIndent, helpWidth).map((line, index) =>
+            line && index === 0 ? `${indent}- ${line.slice(itemIndent.length)}` : line,
+          ),
+        )
+      : formatHelpParagraph(paragraphs.join('\n'), indent, helpWidth);
+    return '\n' + [`  ${styleHelpSectionTitle(`${heading}:`)}`, ...body].join('\n');
+  });
 }
 
 export function addCommandErrorSupplement(cmd: Command, supplement: CommandErrorSupplement): void {

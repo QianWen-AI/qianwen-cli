@@ -76,7 +76,8 @@ export function parseTokenPlanSelection(
     return invalid('Choose exactly one of --auto-renew or --no-auto-renew.');
   if (
     options.balanceDeduction !== undefined &&
-    !/^(0|[1-9]\d{0,14})(?:\.\d{1,2})?$/.test(options.balanceDeduction)
+    (options.balanceDeduction.trim() !== options.balanceDeduction ||
+      !/^(0|[1-9]\d{0,14})(?:\.\d{1,2})?$/.test(options.balanceDeduction))
   )
     return invalid(
       '--balance-deduction must be a non-negative decimal with at most two decimal places.',
@@ -98,7 +99,10 @@ export function parseTokenPlanSelection(
         ]
       : inputs
           .map((count, index) => {
-            if (count !== undefined && !/^(0|[1-9]\d{0,2})$/.test(count))
+            if (
+              count !== undefined &&
+              (count.trim() !== count || !/^(0|[1-9]\d{0,2})$/.test(count))
+            )
               return invalid(
                 `Seat counts must be non-negative integers; total seats must be 1..${MAX_TOKEN_PLAN_TEAM_SEATS}.`,
               );
@@ -309,7 +313,8 @@ export function subscriptionTokenPlanPurchaseAction(cmd: Command) {
     // --preview-amount format validation (same as --balance-deduction)
     if (
       opts.previewAmount !== undefined &&
-      !/^(0|[1-9]\d{0,14})(?:\.\d{1,2})?$/.test(opts.previewAmount)
+      (opts.previewAmount.trim() !== opts.previewAmount ||
+        !/^(0|[1-9]\d{0,14})(?:\.\d{1,2})?$/.test(opts.previewAmount))
     )
       invalid('--preview-amount must be a non-negative decimal with at most two decimal places.');
 
@@ -330,6 +335,8 @@ export function subscriptionTokenPlanPurchaseAction(cmd: Command) {
     process.on('SIGINT', cancel);
     const unregister = registerCommandInterrupt(cancel);
     try {
+      if (typeof opts.coupon === 'string' && !opts.coupon.trim())
+        invalid('--coupon must be a non-empty coupon ID.');
       const selection = parseTokenPlanSelection(type, opts);
       let root = current;
       while (root.parent) root = root.parent;

@@ -35,7 +35,24 @@ export function classifyHttpError(error: unknown, url?: string): CliError {
     // user-actionable reason and the primary signal for diagnosing API failures.
     if (name === 'GatewayBusinessError' || name === 'GatewayEnvelopeError') {
       const rawCode = (error as { code?: unknown }).code;
-      const codeStr = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined;
+      const codeStr =
+        typeof rawCode === 'string' && rawCode.length > 0
+          ? rawCode
+          : typeof rawCode === 'number' && Number.isSafeInteger(rawCode)
+            ? String(rawCode)
+            : undefined;
+      // Numeric business codes can describe resource permissions rather than login state.
+      if (
+        (name === 'GatewayEnvelopeError' && codeStr === '401') ||
+        codeStr === 'BailianGateway.Login.NotLogined'
+      ) {
+        return new CliError({
+          code: 'AUTH_REQUIRED',
+          message: `Not authenticated. Run: ${loginCommand()}`,
+          exitCode: EXIT_CODES.AUTH_FAILURE,
+          detail: buildDetail(`[${codeStr}] ${msg}`, url, error),
+        });
+      }
       return new CliError({
         code: 'API_ERROR',
         message: msg || 'API request failed.',
@@ -186,9 +203,6 @@ function classifyFsError(error: Error, msg: string): CliError | undefined {
   });
 }
 
-/**
- * Classify by HTTP status code.
- */
 /**
  * Derive the detail message for HTTP status classification.
  * Uses the original error's full message (which includes URL + response body)

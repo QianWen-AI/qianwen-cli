@@ -9,7 +9,7 @@ export function tokenPlanStatusWithDetails(): TokenPlanStatusResult {
     {
       seatType: 'standard',
       seatCount: 2,
-      assignedCount: 1,
+      assignedCount: null,
       totalCredits: '50000',
       remainingCredits: '40000',
       remainingPct: 80,

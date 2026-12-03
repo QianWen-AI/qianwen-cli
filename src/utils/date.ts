@@ -158,6 +158,8 @@ export function formatDate(d: Date): string {
 
 const SHANGHAI_OFFSET_MS = 8 * 60 * 60 * 1000;
 
+export const SHANGHAI_TIME_NOTE = 'Times: Asia/Shanghai (UTC+8).';
+
 /**
  * Format a date string or epoch milliseconds as a Shanghai date, datetime, or UTC+08:00 ISO value.
  * Date output tolerates invalid source values; datetime and ISO output require a valid instant.

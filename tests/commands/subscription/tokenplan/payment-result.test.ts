@@ -18,6 +18,7 @@ vi.mock('../../../../src/auth/credentials.js', () => ({
 const { subscriptionTokenPlanPaymentResultAction } =
   await import('../../../../src/commands/subscription/tokenplan/payment-result.js');
 const { interruptActiveCommand } = await import('../../../../src/utils/command-interrupt.js');
+const { ensureAuthenticated } = await import('../../../../src/auth/credentials.js');
 
 function buildPaymentResult(program: import('commander').Command): void {
   const subscription = program.command('subscription');
@@ -30,7 +31,52 @@ function buildPaymentResult(program: import('commander').Command): void {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks();
   holder.services = makeMockServices();
+});
+
+describe('subscription tokenplan payment-result parameter validation', () => {
+  it.each([
+    { orderId: '1234567890\n', wait: false },
+    { orderId: '1234567890\n', wait: true },
+    { orderId: '', wait: false },
+    { orderId: 'invalid-order', wait: false },
+  ])('rejects malformed order ID (%#) before auth or queries', async ({ orderId, wait }) => {
+    const getPaymentResult = vi.fn<GetPaymentResult>(async (id) => ({
+      orderId: id,
+      status: 'succeeded',
+    }));
+    const waitForPaymentResult = vi.fn().mockResolvedValue({
+      orderId: '1234567890',
+      status: 'succeeded',
+    });
+    const recoverPaymentResultFromOrders = vi.fn().mockResolvedValue(null);
+    holder.services = makeMockServices({
+      tokenPlanPaymentService: {
+        getPaymentResult,
+        waitForPaymentResult,
+        recoverPaymentResultFromOrders,
+      },
+    });
+
+    const outcome = await runCommand(buildPaymentResult, [
+      'subscription',
+      'tokenplan',
+      'payment-result',
+      orderId,
+      ...(wait ? ['--wait'] : []),
+      '--format',
+      'json',
+    ]);
+
+    expect(outcome.exitCode).toBe(1);
+    expect(outcome.stdout).toBe('');
+    expect(JSON.parse(outcome.stderr)).toMatchObject({ error: { code: 'INVALID_ARGUMENT' } });
+    expect(ensureAuthenticated).not.toHaveBeenCalled();
+    expect(getPaymentResult).not.toHaveBeenCalled();
+    expect(waitForPaymentResult).not.toHaveBeenCalled();
+    expect(recoverPaymentResultFromOrders).not.toHaveBeenCalled();
+  });
 });
 
 describe('subscription tokenplan payment-result terminal precedence', () => {

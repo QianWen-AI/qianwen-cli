@@ -27,8 +27,13 @@ import type { DocContentResult, DocsIndexEntry } from '../../../src/types/docs.j
 const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { renderWithInkSpy, renderInteractiveSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
-  renderInteractiveSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
+  renderInteractiveSpy:
+    vi.fn<
+      (
+        el: import('react').ReactElement<import('../../../src/ui/DocsViewer.js').DocsViewerProps>,
+      ) => Promise<void>
+    >(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({

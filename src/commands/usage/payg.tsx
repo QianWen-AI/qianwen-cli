@@ -80,11 +80,22 @@ export function usagePaygAction(cmd: Command): (...args: any[]) => void | Promis
       }
 
       if (format === 'text') {
-        renderTextUsagePayg(payg.rows, payg.total);
+        renderTextUsagePayg(payg.rows, payg.total, payg.serviceRows, payg.note);
         return;
       }
 
-      await renderPaygInteractive(payg.rows, payg.totalCount, payg.total, payg.period);
+      const rows = [
+        ...payg.rows,
+        ...(payg.serviceRows ?? []).map((row) => ({ ...row, modelId: `Service: ${row.modelId}` })),
+      ];
+      await renderPaygInteractive(
+        rows,
+        rows.length,
+        payg.total,
+        payg.period,
+        payg.serviceRows?.length ?? 0,
+        payg.note,
+      );
     } catch (error) {
       handleError(error, format);
     }
@@ -100,9 +111,11 @@ async function renderPaygInteractive(
   totalCount: number,
   total: { cost: string },
   period: string,
+  serviceCount = 0,
+  note?: string,
 ): Promise<void> {
   const columns = [
-    { key: 'modelId', header: 'Model' },
+    { key: 'modelId', header: serviceCount ? 'Model / Service' : 'Model' },
     { key: 'usage', header: 'Usage' },
     { key: 'cost', header: 'Cost' },
   ];
@@ -118,7 +131,7 @@ async function renderPaygInteractive(
     return allBuilt.slice(start, start + PER_PAGE);
   };
 
-  const subtitle = `${totalCount} models  ${theme.symbols.dot}  ${period}`;
+  const subtitle = `${totalCount - serviceCount} models${serviceCount ? ` · ${serviceCount} services` : ''}  ${theme.symbols.dot}  ${period}`;
 
   const tableFooter = {
     modelId: theme.bold('Total'),
@@ -136,6 +149,7 @@ async function renderPaygInteractive(
       footer={tableFooter}
       title="Pay-as-you-go"
       subtitle={subtitle}
+      note={note}
     />,
   );
 }

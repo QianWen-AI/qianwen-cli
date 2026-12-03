@@ -5,11 +5,12 @@ import type { ServiceContainer } from '../../../src/services/index.js';
 import type { SettleBillSummary } from '../../../src/types/billing-extra.js';
 import { renderInkForTest, clearRenderedFrames } from '../../helpers/ink-render-mock.js';
 import { EXIT_CODES } from '../../../src/utils/exit-codes.js';
+import { billingSummaryNote } from '../../../src/commands/billing/deprecation.js';
 
 const holder: { services: ServiceContainer } = { services: makeMockServices() };
 
 const { renderWithInkSpy } = vi.hoisted(() => ({
-  renderWithInkSpy: vi.fn<(el: any) => Promise<void>>(),
+  renderWithInkSpy: vi.fn<(el: import('react').ReactElement) => Promise<void>>(),
 }));
 
 vi.mock('../../../src/services/index.js', () => ({
@@ -44,7 +45,7 @@ function build(program: import('commander').Command) {
 beforeEach(() => {
   holder.services = makeMockServices();
   renderWithInkSpy.mockReset();
-  renderWithInkSpy.mockImplementation(renderInkForTest as any);
+  renderWithInkSpy.mockImplementation(renderInkForTest);
   clearRenderedFrames();
 });
 
@@ -69,8 +70,57 @@ const sample: SettleBillSummary = {
 };
 
 describe('billing summary command', () => {
+  it.each(['json', 'text', 'table'])(
+    'rejects invalid parameters before authentication (%s)',
+    async (format) => {
+      const { ensureAuthenticated } = await import('../../../src/auth/credentials.js');
+      const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+        async () => sample,
+      );
+      holder.services = makeMockServices({ billingService: { getSettleBillSummary: spy } });
+      for (const flags of [
+        ['--charge-type', ''],
+        ['--charge-type', 'unknown'],
+        ['--charge-type', 'constructor'],
+        ['--from', ''],
+        ['--to', ''],
+        ['--from', '2026-04\n'],
+        ['--from', '2026-05', '--to', '2026-04'],
+      ]) {
+        vi.mocked(ensureAuthenticated).mockClear();
+        const result = await runCommand(build, [
+          'billing',
+          'summary',
+          ...flags,
+          '--format',
+          format,
+        ]);
+        expect(result.exitCode, JSON.stringify(flags)).toBe(4);
+        expect(result.stdout).toBe('');
+        expect(ensureAuthenticated).not.toHaveBeenCalled();
+        expect(spy).not.toHaveBeenCalled();
+        expect(renderWithInkSpy).not.toHaveBeenCalled();
+      }
+    },
+  );
+  it('does not append a success note or reminder on a service failure', async () => {
+    holder.services = makeMockServices({
+      billingService: {
+        getSettleBillSummary: async () => {
+          throw new Error('fetch failed');
+        },
+      },
+    });
+    const r = await runCommand(build, ['billing', 'summary', '--format', 'json']);
+    expect(r.stdout).toBe('');
+    expect(r.exitCode).toBe(3);
+    expect(r.stderr).not.toContain('deprecated');
+    expect(JSON.parse(r.stderr)).not.toHaveProperty('note');
+  });
   it('JSON returns the full SettleBillSummary payload', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -86,6 +136,9 @@ describe('billing summary command', () => {
     ]);
     expect(r.exitCode).toBeUndefined();
     expect(JSON.parse(r.stdout).cycles).toHaveLength(1);
+    expect(JSON.parse(r.stdout).note).toBe(billingSummaryNote());
+    expect(JSON.parse(r.stdout)).not.toHaveProperty('data');
+    expect(r.stderr).toBe('');
     expect(spy).toHaveBeenCalledWith({ from: '2026-04', to: '2026-04', chargeType: 'all' });
   });
 
@@ -125,7 +178,9 @@ describe('billing summary command', () => {
   });
 
   it('uses default current-month cycle when --from/--to omitted', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -136,7 +191,9 @@ describe('billing summary command', () => {
   });
 
   it('rejects --from with invalid month (2026-13)', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -156,7 +213,9 @@ describe('billing summary command', () => {
   });
 
   it('rejects --to with invalid month (2025-00)', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -176,7 +235,9 @@ describe('billing summary command', () => {
   });
 
   it('rejects non-YYYY-MM format strings (abc, 2026-1, 2026-123)', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -199,7 +260,9 @@ describe('billing summary command', () => {
   });
 
   it('accepts valid --from/--to values (2026-01, 2025-12)', async () => {
-    const spy = vi.fn(async () => sample);
+    const spy = vi.fn<ServiceContainer['billingService']['getSettleBillSummary']>(
+      async () => sample,
+    );
     holder.services = makeMockServices({
       billingService: { getSettleBillSummary: spy },
     });
@@ -223,6 +286,21 @@ describe('billing summary command', () => {
     });
     const r = await runCommand(build, ['billing', 'summary', '--format', 'text']);
     expect(r.exitCode).toBeUndefined();
+  });
+
+  it('text mode emits the reminder once on stderr, keeping stdout clean', async () => {
+    holder.services = makeMockServices({
+      billingService: { getSettleBillSummary: async () => sample },
+    });
+    const r = await runCommand(build, ['billing', 'summary', '--format', 'text']);
+    expect(r.stderr).toBe(`Note: ${billingSummaryNote()}`);
+    expect(r.stdout).not.toContain('deprecated');
+  });
+
+  it('reminder is one line naming the removal risk and the prefixed replacement', () => {
+    expect(billingSummaryNote()).toBe(
+      '`billing summary` is deprecated and will be removed soon, use `billing overview` instead.',
+    );
   });
 
   it('table mode invokes renderWithInk', async () => {

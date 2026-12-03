@@ -2,9 +2,15 @@ import { Option, type Command } from 'commander';
 import { subscriptionTokenPlanStatusAction } from './status.js';
 import { subscriptionTokenPlanSeatsAction } from './seats.js';
 import { subscriptionTokenPlanListAction } from './list.js';
+import { subscriptionTokenPlanAddonsListAction } from './addons/list.js';
 import { registerPurchaseHelp, subscriptionTokenPlanPurchaseAction } from './purchase.js';
 import { subscriptionTokenPlanPaymentResultAction } from './payment-result.js';
-import { addCommandErrorSupplement, addExamples } from '../../../utils/commander-helpers.js';
+import {
+  addCommandErrorSupplement,
+  addExamples,
+  addHelpSection,
+  setLongDescription,
+} from '../../../utils/commander-helpers.js';
 import { formatCmd } from '../../../utils/runtime-mode.js';
 import { getChannelsForScope, SCOPE_TOKENPLAN_PURCHASE } from '../../../config/payment-channels.js';
 import { TOKEN_PLAN_PURCHASE_TYPES } from '../../../types/tokenplan-purchase.js';
@@ -134,6 +140,40 @@ export function registerSubscriptionTokenPlanCommands(parent: Command): void {
 
   registerTokenPlanStatusCommand(tokenplan);
   registerTokenPlanSeatsCommand(tokenplan);
+  const addons = tokenplan.command('addons').description('Token Plan add-on queries');
+  addons.action(() => {
+    addons.outputHelp();
+  });
+  const addonList = addons
+    .command('list')
+    .description('List Token Plan add-ons and their parent subscription.')
+    .requiredOption('--edition <edition>', 'Subscription edition (required)')
+    .option(
+      '--addon-id <id>',
+      'Exact add-on ID: full ID or displayed short ID (no partial matching)',
+    )
+    .option(
+      '--status <state>',
+      'Filter by add-on status (team default: active). Individual accepts active or all; both show active add-ons.',
+    )
+    .option('--page <n>', 'Page number, 1-10000 (default: 1)', '1')
+    .option('--page-size <n>', 'Rows per page, 1-100 (default: 10)', '10')
+    .option('--format <fmt>', 'Output format (default: auto)');
+  setLongDescription(addonList, 'List Token Plan add-ons and their parent subscription.');
+  addHelpSection(addonList, 'Notes', [
+    'Uses the currently selected Token Plan subscription and its add-ons.',
+    'Parent and add-ons have independent statuses and end times.',
+  ]);
+  addonList.action(subscriptionTokenPlanAddonsListAction(addonList));
+  addExamples(addonList, [
+    formatCmd('subscription tokenplan addons list --edition individual'),
+    formatCmd(
+      'subscription tokenplan addons list --edition team --status refunded --page 1 --page-size 10',
+    ),
+    formatCmd(
+      'subscription tokenplan addons list --edition individual --addon-id demo-addon-001 --format json',
+    ),
+  ]);
 
   tokenplan.action(() => {
     tokenplan.outputHelp();
@@ -182,7 +222,13 @@ function registerTokenPlanStatusCommand(parent: Command): void {
 }
 
 function registerTokenPlanSeatsCommand(parent: Command): void {
-  const seats = parent.command('seats').description('List Token Plan seat instances');
+  const seats = parent
+    .command('seats')
+    .description('List Team Token Plan seats, assignments and remaining Credits');
+  setLongDescription(
+    seats,
+    'List Team Token Plan seats, assignments and remaining Credits. Includes current and historical seats. subscriptionEndAt is the parent subscription end time; resetAt is the seat Credit reset time. This command does not assign or revoke seats.',
+  );
 
   // Flags are registered by subscriptionTokenPlanSeatsAction (idempotent).
   seats.action(subscriptionTokenPlanSeatsAction(seats));

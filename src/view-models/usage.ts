@@ -59,6 +59,8 @@ export interface PayAsYouGoSectionViewModel {
   rows: PayAsYouGoRowViewModel[]; // sorted by cost desc, possibly truncated
   totalCount: number; // total number of PAYG models
   hiddenCount: number; // hidden due to truncation
+  serviceRows?: PayAsYouGoRowViewModel[];
+  note?: string;
   total: {
     cost: string;
   };
@@ -181,7 +183,7 @@ function buildPayAsYouGoSection(
   payg: PayAsYouGo,
   period: { from: string; to: string },
 ): PayAsYouGoSectionViewModel {
-  const isEmpty = payg.models.length === 0;
+  const isEmpty = payg.models.length === 0 && !payg.services?.length;
 
   // Sort by cost descending (highest spend first)
   const sorted = [...payg.models].sort((a, b) => b.cost - a.cost);
@@ -193,11 +195,24 @@ function buildPayAsYouGoSection(
     cost: `${CUR}${formatAmount(model.cost)}`,
   }));
 
+  const serviceRows = payg.services?.map((service) => ({
+    modelId: service.service_name,
+    usage: formatPaygUsage({ model_id: service.service_id, usage: service.usage }),
+    cost: `${CUR}${formatAmount(service.cost)}`,
+  }));
+  const note =
+    payg.total_source === 'settlement'
+      ? `Total uses the settled whole-month bill; bill items total ${CUR}${formatAmount(payg.line_item_total?.cost ?? 0)}.`
+      : payg.total_source === 'line_items'
+        ? 'Total covers bill items in the requested period.'
+        : undefined;
   return {
     period: `${period.from} → ${period.to}`,
     rows,
     totalCount,
     hiddenCount: 0,
+    ...(serviceRows?.length ? { serviceRows } : {}),
+    ...(note ? { note } : {}),
     total: {
       cost: `${CUR}${formatAmount(payg.total.cost)}`,
     },

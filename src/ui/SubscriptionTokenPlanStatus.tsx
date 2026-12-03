@@ -1,4 +1,5 @@
 import React from 'react';
+import { ShanghaiTimeNote } from './CommercialDisplay.js';
 import { Box, Text } from 'ink';
 import { Section } from './Section.js';
 import { renderWithInk } from './render.js';
@@ -32,54 +33,59 @@ export function SubscriptionTokenPlanStatusInk({ vm }: SubscriptionTokenPlanStat
     );
   }
   return (
-    <Section title="TOKEN PLAN STATUS" footer={vm.footnote ?? undefined} maxWidth={columns}>
-      <Box flexDirection="column" width={Math.max(1, columns - 2)}>
-        {vm.editionSections.map((section, index) => (
-          <Box key={section.edition} flexDirection="column" marginTop={index === 0 ? 0 : 1}>
-            <TokenPlanEditionInk section={section} />
-          </Box>
-        ))}
-        {vm.editionSections.length === 0 && (
-          <Box flexDirection="column" paddingLeft={2}>
-            {vm.header && (
-              <>
-                <Text>
-                  {'Product'.padEnd(16)}
-                  {vm.header.product}
+    <Box flexDirection="column">
+      <Section title="TOKEN PLAN STATUS" footer={vm.footnote ?? undefined} maxWidth={columns}>
+        <Box flexDirection="column" width={Math.max(1, columns - 2)}>
+          {vm.editionSections.map((section, index) => (
+            <Box key={section.edition} flexDirection="column" marginTop={index === 0 ? 0 : 1}>
+              <TokenPlanEditionInk section={section} />
+            </Box>
+          ))}
+          {vm.editionSections.length === 0 && (
+            <Box flexDirection="column" paddingLeft={2}>
+              {vm.header && (
+                <>
+                  <Text>
+                    {'Product'.padEnd(16)}
+                    {vm.header.product}
+                  </Text>
+                  <Text>
+                    {'Period'.padEnd(16)}
+                    {vm.header.period}
+                  </Text>
+                  <Text>
+                    {'Auto-Renew'.padEnd(16)}
+                    {vm.header.autoRenew}
+                  </Text>
+                  <Text>
+                    {'Renewable'.padEnd(16)}
+                    {vm.header.renewable}
+                  </Text>
+                </>
+              )}
+              <TokenPlanDetailTables
+                tables={vm.detailTables ?? []}
+                paddingLeft={0}
+                maxTotalWidth={width}
+                recordTitleGap={0}
+              />
+            </Box>
+          )}
+          {vm.warnings && vm.warnings.length > 0 && (
+            <Box flexDirection="column" paddingLeft={2} marginTop={1}>
+              {vm.warnings.map((warning, index) => (
+                <Text key={index} color={colors.warning}>
+                  {warning}
                 </Text>
-                <Text>
-                  {'Period'.padEnd(16)}
-                  {vm.header.period}
-                </Text>
-                <Text>
-                  {'Auto-Renew'.padEnd(16)}
-                  {vm.header.autoRenew}
-                </Text>
-                <Text>
-                  {'Renewable'.padEnd(16)}
-                  {vm.header.renewable}
-                </Text>
-              </>
-            )}
-            <TokenPlanDetailTables
-              tables={vm.detailTables ?? []}
-              paddingLeft={0}
-              maxTotalWidth={width}
-              recordTitleGap={0}
-            />
-          </Box>
-        )}
-        {vm.warnings && vm.warnings.length > 0 && (
-          <Box flexDirection="column" paddingLeft={2} marginTop={1}>
-            {vm.warnings.map((warning, index) => (
-              <Text key={index} color={colors.warning}>
-                {warning}
-              </Text>
-            ))}
-          </Box>
-        )}
+              ))}
+            </Box>
+          )}
+        </Box>
+      </Section>
+      <Box paddingLeft={2}>
+        <ShanghaiTimeNote width={Math.max(1, columns - 2)} />
       </Box>
-    </Section>
+    </Box>
   );
 }
 
@@ -157,6 +163,7 @@ function TokenPlanNotesInk({ vm }: SubscriptionTokenPlanStatusInkProps) {
           </Text>
         </>
       )}
+      <ShanghaiTimeNote width={Math.max(1, columns - 2)} />
     </Box>
   );
 }
@@ -184,7 +191,5 @@ export async function renderSubscriptionTokenPlanStatusInk(
       );
     }
   }
-  if (vm.warnings?.length || vm.footnote) {
-    await renderWithInk(<TokenPlanNotesInk vm={vm} />, { trailingNewline: false });
-  }
+  await renderWithInk(<TokenPlanNotesInk vm={vm} />, { trailingNewline: false });
 }

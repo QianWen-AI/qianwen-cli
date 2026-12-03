@@ -2,13 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { classifyHttpError } from '../../src/utils/api-errors.js';
 import { CliError } from '../../src/utils/errors.js';
 import { EXIT_CODES } from '../../src/utils/exit-codes.js';
-import { site } from '../../src/site.js';
-
-const s = {
-  ...site,
-  ...site.features,
-  currencySymbol: site.features.currency === 'CNY' ? '¥' : '$',
-};
 
 describe('classifyHttpError', () => {
   it('passes through existing CliError unchanged', () => {
@@ -216,6 +209,31 @@ describe('classifyHttpError', () => {
     expect(result.code).toBe('API_ERROR');
     expect(result.message).toBe('not permitted');
   });
+  it.each(['GatewayEnvelopeError', 'GatewayBusinessError'])(
+    'classifies explicit authentication codes from %s',
+    (name) => {
+      const authCodes =
+        name === 'GatewayEnvelopeError'
+          ? ['401', 401, 'BailianGateway.Login.NotLogined']
+          : ['BailianGateway.Login.NotLogined'];
+      for (const code of authCodes) {
+        const result = classifyHttpError(
+          Object.assign(new Error('fixture rejection'), { name, code }),
+        );
+        expect(result).toMatchObject({ code: 'AUTH_REQUIRED', exitCode: 2 });
+        expect(result.message).toContain('login');
+      }
+      for (const code of ['403', '500', 'Throttling', 'PERMISSION_DENIED', 'Unknown.NotLogined']) {
+        const result = classifyHttpError(Object.assign(new Error('Login failed'), { name, code }));
+        expect(result).toMatchObject({ code: 'API_ERROR', exitCode: 1 });
+      }
+      if (name === 'GatewayBusinessError') {
+        expect(
+          classifyHttpError(Object.assign(new Error('您无权查看该工单'), { name, code: '401' })),
+        ).toMatchObject({ code: 'API_ERROR', exitCode: 1, message: '您无权查看该工单' });
+      }
+    },
+  );
 
   it('includes URL in detail when provided', () => {
     const err = new Error('HTTP 500: Internal Server Error');

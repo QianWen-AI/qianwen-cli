@@ -13,6 +13,7 @@ import { resolveCredentials } from '../auth/credentials.js';
 import { site } from '../site.js';
 import { startRequest, endRequest, isEnabled } from './debug-buffer.js';
 import { redactPaymentData, redactPaymentError } from '../utils/strings.js';
+import { subscribeAbort } from '../utils/abort-listeners.js';
 
 // Proxy variant: undici's global dispatcher symbol is honored by Node's
 // built-in fetch (Node 18-22), so a one-time setGlobalDispatcher routes all
@@ -223,16 +224,10 @@ export function createBaseClient(opts?: BaseClientOptions): BaseClient {
       // timeout without transferring listeners between requests.
       const controller = new AbortController();
       let timedOut = false;
-      let callerListenerAttached = false;
       const abortFromCaller = (): void => controller.abort(options.signal?.reason);
-      if (options.signal?.aborted) {
-        abortFromCaller();
-      } else {
-        if (options.signal) {
-          options.signal.addEventListener('abort', abortFromCaller, { once: true });
-          callerListenerAttached = true;
-        }
-      }
+      const unsubscribeCaller = options.signal
+        ? subscribeAbort(options.signal, abortFromCaller)
+        : () => {};
       const timer = setTimeout(() => {
         if (controller.signal.aborted) return;
         timedOut = true;
@@ -346,9 +341,7 @@ export function createBaseClient(opts?: BaseClientOptions): BaseClient {
         throw enriched;
       } finally {
         clearTimeout(timer);
-        if (callerListenerAttached) {
-          options.signal?.removeEventListener('abort', abortFromCaller);
-        }
+        unsubscribeCaller();
       }
     },
   };
